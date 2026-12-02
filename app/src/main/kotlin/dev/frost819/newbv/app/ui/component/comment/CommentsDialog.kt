@@ -426,15 +426,8 @@ private fun CommentsContent(
                                         isError = state.loadMoreError,
                                         hasMore = state.hasMore,
                                         itemsIsEmpty = state.comments.isEmpty(),
+                                        onRetry = onLoadMoreComments,
                                     )
-                                    if (state.loadMoreError) {
-                                        Spacer(Modifier.height(8.dp))
-                                        DialogActionButton(
-                                            text = "重试",
-                                            icon = Icons.Outlined.Refresh,
-                                            onClick = onLoadMoreComments,
-                                        )
-                                    }
                                 }
                             }
                         }

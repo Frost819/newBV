@@ -134,6 +134,7 @@ fun DynamicsScreen(
                 isError = state.dynamicError,
                 hasMore = state.dynamicHasMore,
                 itemsIsEmpty = state.dynamicItems.isEmpty(),
+                onRetry = { viewModel.loadDynamic() },
             )
         }
     }

@@ -210,6 +210,7 @@ private fun UgcGrid(
                 isError = state.error,
                 hasMore = state.hasMore,
                 itemsIsEmpty = state.items.isEmpty(),
+                onRetry = { viewModel.loadMore() },
             )
         }
     }

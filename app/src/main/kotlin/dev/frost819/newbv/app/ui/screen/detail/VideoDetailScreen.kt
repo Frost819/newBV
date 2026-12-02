@@ -72,6 +72,7 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import dev.frost819.newbv.app.ui.component.FocusSaver
 import dev.frost819.newbv.app.ui.component.LoadingTip
+import dev.frost819.newbv.app.ui.component.RetryButton
 import dev.frost819.newbv.app.ui.component.UpActionButton
 import dev.frost819.newbv.app.ui.component.comment.CommentDialogMode
 import dev.frost819.newbv.app.ui.component.comment.CommentsDialog
@@ -209,36 +210,10 @@ private fun ErrorScreen(
                 text = message.ifBlank { "加载失败" },
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Surface(
-                modifier =
-                    Modifier
-                        .focusRequester(focusRequester)
-                        .touchClickable(onClick = onRetry),
+            RetryButton(
                 onClick = onRetry,
-                shape = ClickableSurfaceDefaults.shape(shape = MaterialTheme.shapes.medium),
-                border =
-                    ClickableSurfaceDefaults.border(
-                        focusedBorder =
-                            Border(
-                                border =
-                                    androidx.compose.foundation.BorderStroke(
-                                        2.dp,
-                                        MaterialTheme.colorScheme.border,
-                                    ),
-                                shape = MaterialTheme.shapes.medium,
-                            ),
-                    ),
-                colors =
-                    focusInvertedColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-            ) {
-                Text(
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                    text = "重试",
-                )
-            }
+                focusRequester = focusRequester,
+            )
         }
     }
 }

@@ -334,6 +334,7 @@ fun SearchResultContent(
                         isError = activeResult.error,
                         hasMore = activeResult.hasMore,
                         itemsIsEmpty = activeResult.items.isEmpty(),
+                        onRetry = { viewModel.loadMore(activeResult.type) },
                     )
                 }
             }

@@ -736,7 +736,7 @@ fun refreshRecommend() {
 
 #### 6.4.2 UI 层：ListFooterTip 统一提示组件
 
-所有分页列表页底部**必须**使用 `ListFooterTip` 组件，统一 loading/error/no-more 三态显示：
+所有分页列表页底部**必须**使用 `ListFooterTip` 组件，统一 loading/error/no-more 三态显示，并**必须**传入 `onRetry`：
 
 ```kotlin
 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -745,11 +745,15 @@ item(span = { GridItemSpan(maxLineSpan) }) {
         isError = state.recommendError,
         hasMore = state.recommendHasMore,
         itemsIsEmpty = state.recommendItems.isEmpty(),
+        onRetry = { viewModel.loadRecommend() },
     )
 }
 ```
 
 状态优先级：`loading > error > noMore`（空列表不显示"没有更多"）。
+
+错误态在文本下方居中显示统一的 `RetryButton`（`ui/component/RetryButton.kt`，与详情页错误页、播放器错误覆盖层同一套样式）。
+`onRetry = null` 时退回"只有文本"，仅供预览/非分页场景使用——分页信息流不允许省略，因为「滚动重试」在错误态并不会重新触发（`distinctUntilChanged` 后 lastVisibleIndex 不再变化）。
 
 ### 6.5 ViewModel 拆分原则
 

@@ -114,6 +114,7 @@ fun RecommendScreen(
                 isError = state.recommendError,
                 hasMore = state.recommendHasMore,
                 itemsIsEmpty = state.recommendItems.isEmpty(),
+                onRetry = { viewModel.loadRecommend() },
             )
         }
     }

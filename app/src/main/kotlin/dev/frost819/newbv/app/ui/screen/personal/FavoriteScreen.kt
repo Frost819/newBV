@@ -187,6 +187,15 @@ fun FavoriteScreen(
                     isError = state.favoriteError,
                     hasMore = state.favoriteHasMore,
                     itemsIsEmpty = state.favoriteItems.isEmpty(),
+                    onRetry = {
+                        // 收藏夹列表本身加载失败时没有可重试的 folder，需要重拉列表
+                        val folderId = state.currentFolderId
+                        if (folderId == -1L) {
+                            viewModel.loadFavoriteFolders()
+                        } else {
+                            viewModel.loadFavoriteItems(folderId)
+                        }
+                    },
                 )
             }
         }

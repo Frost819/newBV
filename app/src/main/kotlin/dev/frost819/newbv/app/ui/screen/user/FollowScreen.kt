@@ -39,6 +39,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import dev.frost819.newbv.app.ui.component.RetryButton
 import dev.frost819.newbv.app.ui.component.TvLazyVerticalGrid
 import dev.frost819.newbv.app.ui.component.focusSaverItem
 import dev.frost819.newbv.app.ui.component.rememberFocusSaver
@@ -102,18 +103,20 @@ private fun FollowScreen(
             }
         } else if (state.error && state.users.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(
+                Column(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(
                         text = "加载失败",
                         color = Color.Gray,
                         fontSize = 14.sp,
                     )
+                    RetryButton(onClick = { viewModel.refresh(mid) })
                 }
             }
         } else {

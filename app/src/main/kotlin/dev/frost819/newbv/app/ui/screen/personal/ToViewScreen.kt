@@ -193,6 +193,7 @@ fun ToViewScreen(
                 isError = state.toViewError,
                 hasMore = false,
                 itemsIsEmpty = viewModel.toViewItems.isEmpty(),
+                onRetry = { viewModel.loadToView() },
             )
         }
     }
