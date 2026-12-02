@@ -443,6 +443,17 @@ class PrefsTest {
         assertThat(PlaySpeed.fromSpeed(1f)).isEqualTo(PlaySpeed.X1)
         assertThat(PlaySpeed.fromSpeed(2f)).isEqualTo(PlaySpeed.X2)
         assertThat(PlaySpeed.fromSpeed(0.5f)).isEqualTo(PlaySpeed.X0_5)
+        assertThat(PlaySpeed.fromSpeed(0.75f)).isEqualTo(PlaySpeed.X0_75)
+    }
+
+    @Test
+    fun `PlaySpeed fromCode round trips every entry`() {
+        // code 是持久化标识：每个档位必须能被自身 code 解析回来，
+        // 且 code 不能重复，否则旧配置会串档
+        PlaySpeed.entries.forEach { speed ->
+            assertThat(PlaySpeed.fromCode(speed.code)).isEqualTo(speed)
+        }
+        assertThat(PlaySpeed.entries.map { it.code }).containsNoDuplicates()
     }
 
     @Test

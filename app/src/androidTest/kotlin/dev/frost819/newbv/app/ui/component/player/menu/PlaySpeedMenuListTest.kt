@@ -7,8 +7,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,7 +19,7 @@ import androidx.tv.material3.MaterialTheme as TvMaterialTheme
 /**
  * [PlaySpeedMenuList] 的插桩测试。
  *
- * 验证 5 个倍速选项的显示及选中状态。
+ * 验证 6 个倍速选项的显示及选中状态。
  */
 @RunWith(AndroidJUnit4::class)
 class PlaySpeedMenuListTest {
@@ -47,7 +49,29 @@ class PlaySpeedMenuListTest {
         composeRule.onNodeWithText("1.5x").assertIsDisplayed()
         composeRule.onNodeWithText("1.25x").assertIsDisplayed()
         composeRule.onNodeWithText("1.0x").assertIsDisplayed()
+        composeRule.onNodeWithText("0.75x").assertIsDisplayed()
         composeRule.onNodeWithText("0.5x").assertIsDisplayed()
+    }
+
+    @Test
+    fun selects_the_clicked_speed() {
+        var selectedSpeed: Float? = null
+        composeRule.setContent {
+            TvMaterialTheme {
+                Box(modifier = Modifier.fillMaxSize().width(300.dp)) {
+                    PlaySpeedMenuList(
+                        currentSelectedPlaySpeedItem = PlaySpeedItem.X1,
+                        onPlaySpeedChange = { selectedSpeed = it },
+                        onFocusStateChange = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("0.75x").performClick()
+
+        assertThat(selectedSpeed).isEqualTo(0.75f)
     }
 
     @Test

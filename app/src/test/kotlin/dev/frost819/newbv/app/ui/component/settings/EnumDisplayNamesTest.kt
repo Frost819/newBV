@@ -69,6 +69,7 @@ class EnumDisplayNamesTest {
     @Test
     fun playSpeed_displayNames_knownValues() {
         assertThat(PlaySpeed.X0_5.displayName).isEqualTo("0.5x")
+        assertThat(PlaySpeed.X0_75.displayName).isEqualTo("0.75x")
         assertThat(PlaySpeed.X1.displayName).isEqualTo("1x")
         assertThat(PlaySpeed.X2.displayName).isEqualTo("2x")
     }

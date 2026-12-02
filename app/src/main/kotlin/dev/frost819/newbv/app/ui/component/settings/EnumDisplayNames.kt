@@ -55,6 +55,7 @@ val PlaySpeed.displayName: String
     get() =
         when (this) {
             PlaySpeed.X0_5 -> "0.5x"
+            PlaySpeed.X0_75 -> "0.75x"
             PlaySpeed.X1 -> "1x"
             PlaySpeed.X1_25 -> "1.25x"
             PlaySpeed.X1_5 -> "1.5x"

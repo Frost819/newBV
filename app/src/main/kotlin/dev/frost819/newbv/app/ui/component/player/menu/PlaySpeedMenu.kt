@@ -27,7 +27,7 @@ import dev.frost819.newbv.app.viewmodel.player.MenuFocusState
 /**
  * 倍速设置面板。
  *
- * 单列列表，5 个预设倍速选项。
+ * 单列列表，6 个预设倍速选项。
  * 按方向右键返回导航列表。
  *
  * @param modifier 修饰符
@@ -87,6 +87,9 @@ fun PlaySpeedMenuList(
 /**
  * 播放速度预设。
  *
+ * [code] 用于持久化，已有取值不可复用或重排，避免用户已保存的默认倍速
+ * 在升级后被解析成其它档位。新增档位一律追加新 code。
+ *
  * @property code 速度标识（用于持久化）
  * @property displayName 显示名称
  * @property speed 实际倍速值
@@ -100,6 +103,7 @@ enum class PlaySpeedItem(
     X1_5(3, "1.5x", 1.5f),
     X1_25(2, "1.25x", 1.25f),
     X1(1, "1.0x", 1f),
+    X0_75(5, "0.75x", 0.75f),
     X0_5(0, "0.5x", 0.5f),
     ;
 

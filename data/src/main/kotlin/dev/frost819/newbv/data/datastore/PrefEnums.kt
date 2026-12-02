@@ -173,6 +173,8 @@ enum class DanmakuType {
  * 播放速度。
  *
  * 通过 [code] 持久化，反序列化时未知 code 回退到 [X1]。
+ * 已有 code 不可复用或重排，新增档位一律追加新 code，避免旧的持久化值
+ * 在升级后被解析成其它档位。
  *
  * @property code 速度标识。
  * @property speed 实际倍速值。
@@ -182,6 +184,7 @@ enum class PlaySpeed(
     val speed: Float,
 ) {
     X0_5(0, 0.5f),
+    X0_75(5, 0.75f),
     X1(1, 1f),
     X1_25(2, 1.25f),
     X1_5(3, 1.5f),
