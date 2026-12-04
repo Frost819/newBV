@@ -73,6 +73,9 @@ fun SearchResultFilter(
     ) {
         Surface(
             modifier = Modifier.width(480.dp),
+            // TV Material3 的 SurfaceDefaults.shape 是 RectangleShape，不显式指定
+            // 会得到直角面板。与其它弹窗（视频交互、收藏夹选择）保持一致用 large。
+            shape = MaterialTheme.shapes.large,
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
