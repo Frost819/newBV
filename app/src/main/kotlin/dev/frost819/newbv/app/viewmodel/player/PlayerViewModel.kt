@@ -347,7 +347,8 @@ class PlayerViewModel
             videoInfoRepository.loadVideoDetail(aid, getApiType(), bvid)
             val detail = videoInfoRepository.videoDetail.value
             // 仅采纳属于当前视频的历史，避免误用其它 aid 的进度
-            val matched = videoInfoRepository.videoSharedState.value?.takeIf { it.aid == aid }
+            val resolvedAid = if (aid > 0L) aid else detail?.aid?.takeIf { it > 0L } ?: aid
+            val matched = videoInfoRepository.videoSharedState.value?.takeIf { it.aid == resolvedAid }
             val historyCid = matched?.lastPlayedCid ?: 0L
             val historyTime = matched?.lastPlayedTime ?: 0
 
@@ -362,7 +363,9 @@ class PlayerViewModel
                         else -> detail?.cid ?: state.cid
                     }
                 state.copy(
+                    aid = if (state.aid > 0L) state.aid else resolvedAid,
                     cid = targetCid,
+                    title = state.title.ifEmpty { detail?.title.orEmpty() },
                     // 仅当目标就是历史分 P（且未看完）时才应用断点进度
                     lastPlayed = if (targetCid == historyCid && historyTime > 0) historyTime else 0,
                     authorMid = detail?.author?.mid ?: state.authorMid,
