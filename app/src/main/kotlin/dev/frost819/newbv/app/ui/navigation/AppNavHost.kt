@@ -29,11 +29,15 @@ import dev.frost819.newbv.core.log.Loggers
  *
  * @param navController 导航控制器，默认使用 [rememberNavController]
  * @param startDestination 起始路由，默认 [HomeRoute]
+ * @param pendingExternalRoute 来自外部 Intent / DeepLink 的待跳转路由
+ * @param onExternalRouteConsumed 外部路由消费回调，携带已消费的请求序号
  */
 @Composable
 fun AppNavHost(
     navController: NavHostController = rememberNavController(),
     startDestination: Any = HomeRoute,
+    pendingExternalRoute: PendingExternalRoute? = null,
+    onExternalRouteConsumed: (Long) -> Unit = {},
 ) {
     val logger = Loggers.get("AppNavHost")
 
@@ -46,6 +50,32 @@ fun AppNavHost(
             }
             previousRoute = route
         }
+    }
+
+    LaunchedEffect(pendingExternalRoute?.token) {
+        val pending = pendingExternalRoute ?: return@LaunchedEffect
+        val target = pending.route
+        logger.info { "[NAV] external navigate target=$target token=${pending.token}" }
+        when (target) {
+            is VideoPlayerRoute -> {
+                navController.navigate(target) {
+                    popUpTo<VideoPlayerRoute> { inclusive = true }
+                    launchSingleTop = false
+                }
+            }
+            is LivePlayerRoute -> {
+                navController.navigate(target) {
+                    popUpTo<LivePlayerRoute> { inclusive = true }
+                    launchSingleTop = false
+                }
+            }
+            else -> {
+                navController.navigate(target) {
+                    launchSingleTop = true
+                }
+            }
+        }
+        onExternalRouteConsumed(pending.token)
     }
 
     NavHost(

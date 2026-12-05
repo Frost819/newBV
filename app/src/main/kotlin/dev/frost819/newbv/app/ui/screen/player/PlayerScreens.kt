@@ -43,7 +43,7 @@ fun NavGraphBuilder.videoPlayerScreen(navController: NavController) {
         val videoListViewModel: VideoListViewModel = hiltViewModel()
 
         // 初始化播放器状态 + 加载视频资源（顺序执行，避免竞态）
-        LaunchedEffect(route.aid) {
+        LaunchedEffect(route.aid, route.cid, route.bvid) {
             // 返回本页时播放器仍在 ViewModel 中，跳过重复加载以保留进度
             if (playerViewModel.isSessionStarted) return@LaunchedEffect
             // 1. 设置播放状态（aid/cid/title 等）
@@ -53,7 +53,7 @@ fun NavGraphBuilder.videoPlayerScreen(navController: NavController) {
                 epid = route.epid?.toInt(),
                 title = route.title,
                 lastPlayed = 0,
-                fromSeason = false,
+                fromSeason = route.epid != null && route.epid > 0L,
                 subType = 0,
                 seasonId = 0,
                 authorName = "",
@@ -64,21 +64,25 @@ fun NavGraphBuilder.videoPlayerScreen(navController: NavController) {
             playerViewModel.initVideoPlayer(context)
             // 4. 初始化弹幕播放器
             danmakuViewModel.init()
-            // 5. 加载视频详情（获取正确 cid、相关视频、历史进度）
+            // 5. 加载视频详情（获取正确 aid/cid/title、相关视频、历史进度）
             //    仅当历史 cid 与当前 cid 一致时才应用断点续播
             playerViewModel.loadVideoDetail(route.aid, route.bvid)
-            // 6. 使用正确的 cid 加载弹幕、字幕（route.cid 可能为 0，需从详情获取）
+            // 6. 使用正确的 aid/cid 加载弹幕、字幕（route.aid/cid 可能为 0，需从详情获取）
             //    弹幕分段加载按历史进度（秒 → 毫秒）定位初始分段
+            val actualAid = playerViewModel.uiState.value.aid
             val actualCid = playerViewModel.uiState.value.cid
+            if (actualAid > 0L && actualAid != route.aid) {
+                videoListViewModel.setCurrentAid(actualAid)
+            }
             danmakuViewModel.loadDanmaku(
-                aid = route.aid,
+                aid = actualAid,
                 cid = actualCid,
                 initialPositionMs =
                     playerViewModel.uiState.value.lastPlayed
                         .toLong() * 1000,
             )
             danmakuViewModel.loadDanmakuMask()
-            subtitleViewModel.loadSubtitleList(route.aid, actualCid)
+            subtitleViewModel.loadSubtitleList(actualAid, actualCid)
             // 7. 获取播放地址并开始播放
             playerViewModel.markSessionStarted()
             playerViewModel.loadVideoWithResources()

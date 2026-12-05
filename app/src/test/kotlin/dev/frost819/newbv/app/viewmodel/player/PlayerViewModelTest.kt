@@ -1690,9 +1690,15 @@ class PlayerViewModelTest {
 
     // ── loadVideoDetail cid tests ────────────────────────────
 
-    private fun fakeVideoDetail(cid: Long): VideoDetail {
+    private fun fakeVideoDetail(
+        cid: Long,
+        aid: Long = 10L,
+        title: String = "Test",
+    ): VideoDetail {
         val detail = mockk<VideoDetail>()
+        every { detail.aid } returns aid
         every { detail.cid } returns cid
+        every { detail.title } returns title
         every { detail.author } returns Author(mid = 42L, name = "UP", face = "face")
         return detail
     }
@@ -1795,6 +1801,33 @@ class PlayerViewModelTest {
             val state = viewModel.uiState.value
             assertThat(state.cid).isEqualTo(111L)
             assertThat(state.lastPlayed).isEqualTo(0)
+            viewModel.viewModelScope.cancel()
+        }
+
+    @Test
+    fun `loadVideoDetail backfills aid cid and title for bvid-only entry`() =
+        runTest(testDispatcher) {
+            every { videoInfoRepository.videoDetail } returns
+                MutableStateFlow(fakeVideoDetail(cid = 44165828575L, aid = 117727805049775L, title = "Resolved Title"))
+            viewModel.init(
+                aid = 0L,
+                cid = 0L,
+                epid = null,
+                title = "",
+                lastPlayed = 0,
+                fromSeason = false,
+                subType = 0,
+                seasonId = 0,
+                authorName = "",
+            )
+
+            viewModel.loadVideoDetail(aid = 0L, bvid = "BV1FVkszfEgZ")
+            runCurrent()
+
+            val state = viewModel.uiState.value
+            assertThat(state.aid).isEqualTo(117727805049775L)
+            assertThat(state.cid).isEqualTo(44165828575L)
+            assertThat(state.title).isEqualTo("Resolved Title")
             viewModel.viewModelScope.cancel()
         }
 }
