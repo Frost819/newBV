@@ -29,6 +29,8 @@ import androidx.compose.material.icons.outlined.Paid
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Paid
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Star
@@ -487,6 +489,24 @@ private fun FavoriteFolderDialog(
                         val selected = selectedIds.contains(folder.id)
                         androidx.tv.material3.FilterChip(
                             selected = selected,
+                            // 用复选框图标标示选中状态：TV Material3 的 FilterChip 在聚焦态下
+                            // focusedContainerColor 与 focusedSelectedContainerColor 都是浅底反色，
+                            // 选中/未选中几乎看不出差别，只能靠图标区分。
+                            // 图标槽位常驻（选中/未选中各画一个图标），chip 宽度恒定，
+                            // 切换选中时焦点框和目标位置不会跳动；也不使用 Checkbox 组件，
+                            // 避免多出一个可聚焦节点。
+                            leadingIcon = {
+                                Icon(
+                                    modifier = Modifier.size(20.dp),
+                                    imageVector =
+                                        if (selected) {
+                                            Icons.Rounded.CheckBox
+                                        } else {
+                                            Icons.Rounded.CheckBoxOutlineBlank
+                                        },
+                                    contentDescription = null,
+                                )
+                            },
                             onClick = {
                                 if (selectedIds.contains(folder.id)) {
                                     selectedIds.remove(folder.id)
