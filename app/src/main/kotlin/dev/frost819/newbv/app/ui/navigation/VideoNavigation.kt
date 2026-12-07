@@ -2,6 +2,8 @@ package dev.frost819.newbv.app.ui.navigation
 
 import androidx.navigation.NavController
 import dev.frost819.newbv.app.ui.component.videocard.VideoCardData
+import dev.frost819.newbv.biliapi.util.AvBvConverter
+import dev.frost819.newbv.biliapi.util.VideoIdParser
 import dev.frost819.newbv.core.log.Loggers
 import dev.frost819.newbv.data.datastore.Prefs
 
@@ -65,4 +67,23 @@ fun NavController.navigateToVideoDetailFromPlayer(aid: Long) {
     navigate(VideoDetailRoute(aid = aid)) {
         launchSingleTop = true
     }
+}
+
+/**
+ * 尝试把用户输入当作视频 ID 直达详情页。
+ *
+ * 支持 BV 号、AV 号与 B 站视频链接（见 [VideoIdParser]）。命中时直接打开
+ * 视频详情页，跳过搜索接口——这类输入用搜索结果反而要多点一次。
+ *
+ * @param input 搜索框中用户输入的内容。
+ * @return true 表示已识别为视频 ID 并完成导航；false 表示应回退到普通搜索。
+ */
+fun NavController.navigateToVideoById(input: String): Boolean {
+    val bvid = VideoIdParser.parseBvid(input) ?: return false
+    val aid = AvBvConverter.bv2av(bvid)
+    logger.info { "[CARD] search by video id input=${input.take(60)} bvid=$bvid aid=$aid" }
+    navigate(VideoDetailRoute(aid = aid, bvid = bvid)) {
+        launchSingleTop = true
+    }
+    return true
 }
