@@ -31,6 +31,7 @@ import dev.frost819.newbv.biliapi.entity.ApiType
 import dev.frost819.newbv.biliapi.entity.DashVideo
 import dev.frost819.newbv.biliapi.entity.PlayData
 import dev.frost819.newbv.biliapi.entity.video.HeartbeatVideoType
+import dev.frost819.newbv.biliapi.entity.video.VideoDetail
 import dev.frost819.newbv.biliapi.entity.video.VideoPage
 import dev.frost819.newbv.biliapi.repositories.AuthRepository
 import dev.frost819.newbv.biliapi.repositories.CoinRepository
@@ -329,8 +330,9 @@ class PlayerViewModel
         /**
          * 加载视频详情（相关视频、历史进度等）。
          *
-         * 视频列表由详情页在导航前通过 [VideoInfoRepository] 填充。
-         * 若播放器直接打开（无详情页上下文），列表为空，仅加载详情用于相关视频和历史。
+         * 视频列表优先使用详情页在导航前通过 [VideoInfoRepository] 填充的数据；
+         * 若播放器直接打开（无详情页上下文）则由 [ensureVideoList] 以详情兜底填充，
+         * 保证播放器内选集列表可用。
          *
          * 分 P 目标解析（与原版 BV 直进逻辑一致）：
          * - 进入时已指定分 P（cid != 0）→ 严格保留，避免把其它分 P 的进度套到所选分 P；
@@ -369,6 +371,42 @@ class PlayerViewModel
                     authorName = detail?.author?.name ?: state.authorName,
                 )
             }
+
+            // 详情就绪后再兜底播放列表，保证直进播放时方向键上的分集面板可用
+            ensureVideoList(detail = detail?.takeIf { it.aid == aid })
+        }
+
+        /**
+         * 确保当前播放视频存在于播放列表中。
+         *
+         * 从详情页进入时，列表已由详情页在跳转前写入（单视频或所选合集分集），
+         * 此处不得覆盖。直进播放（`showVideoInfo` 关闭时从首页、推荐、搜索等卡片
+         * 直接进入）没有详情页上下文，列表为空，导致方向键上打开的分集面板空白，
+         * 且因找不到当前 cid 无法定位焦点。
+         *
+         * 兜底策略：标题取详情标题，分 P 直接取详情已返回的 pages（无需再等
+         * `updateUgcPages` 额外请求）；详情加载失败时也至少以当前播放状态生成单项，
+         * 保证选集入口始终可用。
+         *
+         * @param detail 属于当前视频的详情，null 表示详情未加载成功
+         */
+        private fun ensureVideoList(detail: VideoDetail?) {
+            val state = _uiState.value
+            if (state.aid <= 0L) return
+            // 列表已包含当前视频（详情页已准备）时保持原样
+            if (videoInfoRepository.videoList.value.any { it.aid == state.aid }) return
+
+            videoInfoRepository.updateVideoList(
+                listOf(
+                    VideoListItem(
+                        aid = state.aid,
+                        cid = state.cid,
+                        title = detail?.title?.takeIf { it.isNotBlank() } ?: state.title,
+                        ugcPages = detail?.pages?.takeIf { it.size > 1 },
+                    ),
+                ),
+            )
+            logger.info { "Seed video list for direct play: aid=${state.aid}, cid=${state.cid}" }
         }
 
         /**
