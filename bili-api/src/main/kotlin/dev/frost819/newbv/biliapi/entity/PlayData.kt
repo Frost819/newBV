@@ -16,7 +16,19 @@ data class PlayData(
     val flac: DashAudio? = null,
     val codec: Map<Int, List<String>> = emptyMap(),
     val needPay: Boolean = false,
+    /**
+     * 签发播放地址的接口。
+     *
+     * 两类地址对拉流请求头的要求相反：Web 接口签发的地址必须带 Referer（不带返回 403），
+     * App 接口签发的带了反而 403。播放器据此决定请求头，而不是看设置里的接口类型——
+     * App 接口模式下遇到 DRM 番剧会借用 Web 接口取流，两者并不一致。
+     */
+    val urlSignedBy: ApiType = ApiType.Web,
 ) {
+    /** 服务端给到的最高画质（qn）；没有视频流时为 null。 */
+    val topQuality: Int?
+        get() = dashVideos.maxOfOrNull { it.quality }
+
     companion object {
         fun fromPlayViewUniteReply(playViewUniteReply: PlayViewUniteReply): PlayData {
             val vodInfo = playViewUniteReply.vodInfo
@@ -126,6 +138,7 @@ data class PlayData(
                 flac = flac,
                 codec = codecs,
                 needPay = isPreview,
+                urlSignedBy = ApiType.App,
             )
         }
 
@@ -225,6 +238,7 @@ data class PlayData(
                 flac = null,
                 codec = codecs,
                 needPay = isPreview,
+                urlSignedBy = ApiType.App,
             )
         }
 
@@ -311,6 +325,7 @@ data class PlayData(
                 flac = flac,
                 codec = codec,
                 needPay = isPreview,
+                urlSignedBy = ApiType.Web,
             )
         }
 
@@ -318,6 +333,7 @@ data class PlayData(
             fromPlayUrlData(playUrlV2Data.videoInfo)
     }
 
+    /** 合并另一组同类来源的播放数据（同一接口按编码分次请求的结果）。 */
     operator fun plus(other: PlayData): PlayData =
         PlayData(
             dashVideos =
@@ -339,6 +355,7 @@ data class PlayData(
                                 .filter { it != "none" }
                     }.toMap(),
             needPay = needPay || other.needPay,
+            urlSignedBy = urlSignedBy,
         )
 }
 

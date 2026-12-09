@@ -21,6 +21,7 @@ import dev.frost819.newbv.biliapi.http.entity.video.PlayUrlData
 import dev.frost819.newbv.biliapi.http.entity.video.PlayUrlV2Data
 import dev.frost819.newbv.biliapi.http.entity.video.SegmentBase
 import dev.frost819.newbv.biliapi.http.entity.video.SupportFormat
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 import bilibili.playershared.dashItem as sharedDashItem
 import bilibili.playershared.dashVideo as sharedDashVideo
@@ -1655,6 +1656,194 @@ class PlayDataTest {
         assertThat(playData.dashVideos).isEmpty()
         assertThat(playData.dashAudios).isEmpty()
         assertThat(playData.needPay).isFalse()
+    }
+
+    // region ---- 地址签发方与最高画质 ----
+
+    /** 构造一条指定 qn 的视频流。 */
+    private fun track(quality: Int) =
+        DashVideo(
+            quality = quality,
+            baseUrl = "http://cdn.test/video-$quality.m4s",
+            bandwidth = 1_000_000,
+            codecId = 7,
+            width = 1280,
+            height = 720,
+            frameRate = "30",
+            backUrl = emptyList(),
+            codecs = "avc1.64001F",
+        )
+
+    @Test
+    fun `fromPlayUrlData marks the urls as signed by the web api`() {
+        val playData = PlayData.fromPlayUrlData(playUrlData(dash = dash()))
+
+        assertThat(playData.urlSignedBy).isEqualTo(ApiType.Web)
+    }
+
+    @Test
+    fun `fromPgcPlayViewReply marks the urls as signed by the app api`() {
+        val reply =
+            playViewReply {
+                videoInfo =
+                    videoInfo {
+                        streamList +=
+                            stream {
+                                info = streamInfo { quality = 64 }
+                                dashVideo = dashVideo { baseUrl = "http://cdn.test/video-64.m4s" }
+                            }
+                    }
+            }
+
+        assertThat(PlayData.fromPgcPlayViewReply(reply).urlSignedBy).isEqualTo(ApiType.App)
+    }
+
+    @Test
+    fun `fromPlayViewUniteReply marks the urls as signed by the app api`() {
+        val reply =
+            playViewUniteReply {
+                vodInfo =
+                    sharedVodInfo {
+                        streamList +=
+                            sharedStream {
+                                streamInfo = sharedStreamInfo { quality = 80 }
+                                dashVideo = sharedDashVideo { baseUrl = "http://cdn.test/video-80.m4s" }
+                            }
+                    }
+            }
+
+        assertThat(PlayData.fromPlayViewUniteReply(reply).urlSignedBy).isEqualTo(ApiType.App)
+    }
+
+    @Test
+    fun `topQuality is the highest qn and null without video streams`() {
+        val data = PlayData(dashVideos = listOf(track(64), track(112), track(32)), dashAudios = emptyList())
+
+        assertThat(data.topQuality).isEqualTo(112)
+        assertThat(PlayData(dashVideos = emptyList(), dashAudios = emptyList()).topQuality).isNull()
+    }
+
+    @Test
+    fun `plus keeps the url signer of the left operand`() {
+        val appData = playData().copy(urlSignedBy = ApiType.App)
+
+        assertThat((appData + playData(dashVideos = listOf(track(64)))).urlSignedBy).isEqualTo(ApiType.App)
+    }
+
+    // endregion
+
+    // region ---- JSON 反序列化：番剧 playurl 的 DRM 字段 ----
+
+    /** 与 [dev.frost819.newbv.biliapi.http.BiliHttpApi] 解析响应体时的配置保持一致。 */
+    private val json =
+        Json {
+            coerceInputValues = true
+            ignoreUnknownKeys = true
+        }
+
+    /** Widevine PSSH 的形态样例：Base64 的 protobuf，头部是固定的 box size 与 `pssh`。 */
+    private val widevinePssh =
+        "AAAAT3Bzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAC8SEGBkgaP7gUNuma2D+5cVZkQaCGJpbGliaWxpIgs0MDU1NzgwNjMwOUg="
+
+    /**
+     * 番剧 playurl（`/pgc/player/web/v2/playurl`）响应的骨架。
+     *
+     * 缺省是 DRM 番剧声明 DRM 能力后拿到的明文流形态。字段取自真实响应（2026-12），
+     * 地址、标识替换成了占位值。
+     *
+     * @param drmFields 追加在 `is_drm` 之后的 JSON 片段，形如 `, "drm_type": "widevine"`
+     * @param videoExtra 追加在首条视频流末尾的 JSON 片段
+     */
+    private fun pgcPlayUrlJson(
+        drmFields: String = "",
+        videoExtra: String = "",
+    ): String =
+        """
+        {
+          "from": "local", "result": "suee", "message": "Success", "quality": 64, "format": "flv720",
+          "timelength": 300969, "video_codecid": 7, "seek_param": "start", "seek_type": "offset",
+          "accept_format": "flv720,flv480,mp4", "accept_description": ["高清 720P"], "accept_quality": [64],
+          "is_drm": true$drmFields,
+          "durls": [], "can_watch_reason": 0, "error_code": 0, "dyeid": "dye",
+          "support_formats": [
+            {"quality": 64, "format": "flv720", "new_description": "720P 准高清", "description": "高清 720P",
+             "display_desc": "720P", "superscript": "", "need_login": true,
+             "codecs": ["avc1.640028", "hvc1.1.6.L120.90", "av01.0.08M.08.0.110.01.01.01.0"]}
+          ],
+          "dash": {
+            "duration": 301, "minBufferTime": 1.5, "min_buffer_time": 1.5,
+            "dolby": {"type": 0, "audio": []},
+            "video": [
+              {"id": 64, "base_url": "https://cdn.test/video-64.m4s", "backup_url": ["https://cdn2.test/video-64.m4s"],
+               "baseUrl": "https://cdn.test/video-64.m4s", "backupUrl": ["https://cdn2.test/video-64.m4s"],
+               "bandwidth": 319412, "mime_type": "video/mp4", "codecs": "avc1.640028",
+               "width": 1280, "height": 720, "frame_rate": "25.000", "sar": "1:1", "start_with_sap": 1,
+               "segment_base": {"initialization": "0-915", "index_range": "916-1711"}, "codecid": 7,
+               "md5": "md5", "size": 12017086$videoExtra}
+            ],
+            "audio": [
+              {"id": 30280, "base_url": "https://cdn.test/audio-30280.m4s", "backup_url": [],
+               "bandwidth": 131245, "mime_type": "audio/mp4", "codecs": "mp4a.40.2",
+               "width": 0, "height": 0, "frame_rate": "", "sar": "", "start_with_sap": 0,
+               "segment_base": {"initialization": "0-848", "index_range": "849-1620"}, "codecid": 0}
+            ]
+          }
+        }
+        """.trimIndent()
+
+    @Test
+    fun `clear streams from a DRM bangumi are not DRM-protected`() {
+        // DRM 番剧声明 DRM 能力后拿到的就是这种形态：is_drm 为真，但流是明文的
+        val data = json.decodeFromString<PlayUrlData>(pgcPlayUrlJson())
+
+        assertThat(data.isDrm).isTrue()
+        assertThat(data.isDrmProtected).isFalse()
+        assertThat(
+            data.dash
+                ?.video
+                ?.single()
+                ?.widevinePssh,
+        ).isNull()
+    }
+
+    @Test
+    fun `streams carrying widevine_pssh are DRM-protected`() {
+        val data =
+            json.decodeFromString<PlayUrlData>(
+                pgcPlayUrlJson(videoExtra = """, "widevine_pssh": "$widevinePssh""""),
+            )
+
+        assertThat(
+            data.dash
+                ?.video
+                ?.single()
+                ?.widevinePssh,
+        ).isEqualTo(widevinePssh)
+        assertThat(data.isDrmProtected).isTrue()
+    }
+
+    @Test
+    fun `a non-blank drm_type alone marks the streams DRM-protected`() {
+        // 新端点 /ogv/player/playview 的加密流响应除 pssh 外还带 drm_type，两个信号任取其一即可识别
+        val data = json.decodeFromString<PlayUrlData>(pgcPlayUrlJson(drmFields = """, "drm_type": "widevine""""))
+
+        assertThat(data.drmType).isEqualTo("widevine")
+        assertThat(data.isDrmProtected).isTrue()
+    }
+
+    @Test
+    fun `a blank drm_type does not mark the streams DRM-protected`() {
+        val data = json.decodeFromString<PlayUrlData>(pgcPlayUrlJson(drmFields = """, "drm_type": "" """))
+
+        assertThat(data.isDrmProtected).isFalse()
+    }
+
+    @Test
+    fun `a response without dash is not DRM-protected`() {
+        // 试看之类的响应没有 dash，只有 durl；不能因为没有流可查就误判成加密
+        val data = playUrlData(dash = null, durl = listOf(durl()))
+
+        assertThat(data.isDrmProtected).isFalse()
     }
 
     // endregion

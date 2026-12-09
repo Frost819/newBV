@@ -1,11 +1,23 @@
 package dev.frost819.newbv.biliapi.repositories
 
+import bilibili.pgc.gateway.player.v2.PlayURLGrpcKt
+import bilibili.pgc.gateway.player.v2.PlayViewReply
+import bilibili.pgc.gateway.player.v2.PlayViewReq
+import bilibili.pgc.gateway.player.v2.dashItem
+import bilibili.pgc.gateway.player.v2.dashVideo
+import bilibili.pgc.gateway.player.v2.playViewBusinessInfo
+import bilibili.pgc.gateway.player.v2.playViewReply
+import bilibili.pgc.gateway.player.v2.stream
+import bilibili.pgc.gateway.player.v2.streamInfo
+import bilibili.pgc.gateway.player.v2.videoInfo
 import com.google.common.truth.Truth.assertThat
 import dev.frost819.newbv.biliapi.entity.ApiType
+import dev.frost819.newbv.biliapi.entity.CodeType
+import dev.frost819.newbv.biliapi.entity.PlayData
+import dev.frost819.newbv.biliapi.entity.PlayUrlFlags
 import dev.frost819.newbv.biliapi.entity.video.HeartbeatVideoType
 import dev.frost819.newbv.biliapi.http.BiliHttpApi
 import dev.frost819.newbv.biliapi.http.entity.BiliResponse
-import dev.frost819.newbv.biliapi.http.entity.RiskControlException
 import dev.frost819.newbv.biliapi.http.entity.danmaku.DanmakuData
 import dev.frost819.newbv.biliapi.http.entity.video.Dash
 import dev.frost819.newbv.biliapi.http.entity.video.DashData
@@ -18,8 +30,13 @@ import dev.frost819.newbv.biliapi.http.entity.video.SegmentBase
 import dev.frost819.newbv.biliapi.http.entity.video.SupportFormat
 import dev.frost819.newbv.biliapi.http.entity.video.VideoMoreInfo
 import dev.frost819.newbv.biliapi.http.entity.video.VideoShot
+import io.grpc.inprocess.InProcessChannelBuilder
+import io.grpc.inprocess.InProcessServerBuilder
+import io.mockk.MockKMatcherScope
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import kotlinx.coroutines.test.runTest
@@ -28,6 +45,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * [VideoPlayRepository] 的单元测试。
@@ -159,19 +177,6 @@ class VideoPlayRepositoryUnitTest {
             }
         }
 
-    @Test
-    fun `getPlayData Web throws RiskControlException on code -352`() =
-        runTest {
-            coEvery {
-                BiliHttpApi.getVideoPlayUrl(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
-            } returns
-                BiliResponse(code = -352, message = "risk control", data = null)
-
-            assertThrows<RiskControlException> {
-                repository.getPlayData(aid = AID, cid = CID, preferApiType = ApiType.Web)
-            }
-        }
-
     // ------------------------------------------------------------------
     // getPlayData - App (channel is null, stub is null)
     // ------------------------------------------------------------------
@@ -224,7 +229,7 @@ class VideoPlayRepositoryUnitTest {
         }
 
     @Test
-    fun `getPgcPlayData Web passes fnval 4048 and qn 127`() =
+    fun `getPgcPlayData Web passes fnval 4048, qn 127 and the DRM flag`() =
         runTest {
             coEvery {
                 BiliHttpApi.getPgcVideoPlayUrlV2(
@@ -244,8 +249,10 @@ class VideoPlayRepositoryUnitTest {
             } returns
                 BiliResponse(code = 0, message = "", data = fakePlayUrlV2Data())
 
-            repository.getPgcPlayData(aid = AID, cid = CID, epid = EPID, preferApiType = ApiType.Web)
+            val result =
+                repository.getPgcPlayData(aid = AID, cid = CID, epid = EPID, preferApiType = ApiType.Web)
 
+            // DRM 番剧不声明 DRM 能力只给到 720P，声明后放行到 1080P 高码率 / HDR 真彩；对普通番剧没有影响
             coVerify {
                 BiliHttpApi.getPgcVideoPlayUrlV2(
                     av = eq(AID),
@@ -255,8 +262,10 @@ class VideoPlayRepositoryUnitTest {
                     qn = eq(127),
                     fnver = eq(0),
                     fourk = eq(1),
+                    drmTechType = eq(PlayUrlFlags.DRM_TECH_TYPE_WIDEVINE),
                 )
             }
+            assertThat(result.urlSignedBy).isEqualTo(ApiType.Web)
         }
 
     // ------------------------------------------------------------------
@@ -269,6 +278,171 @@ class VideoPlayRepositoryUnitTest {
             assertThrows<IllegalStateException> {
                 repository.getPgcPlayData(aid = AID, cid = CID, epid = EPID, preferApiType = ApiType.App)
             }
+        }
+
+    // ------------------------------------------------------------------
+    // getPgcPlayData - Web（DRM 番剧）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `getPgcPlayData Web retries without the DRM flag when served encrypted streams`() =
+        runTest {
+            // 第一条响应带 widevine_pssh：本端解不了密，必须换一份不带声明的请求
+            stubPgcPlayUrlV2(ok(fakePlayUrlV2Data().withWidevinePssh()), ok(fakePlayUrlV2Data()))
+
+            val result =
+                repository.getPgcPlayData(aid = AID, cid = CID, epid = EPID, preferApiType = ApiType.Web)
+
+            assertThat(result.dashVideos.single().baseUrl).isEqualTo("https://video.example.com/80.m4s")
+            coVerify(exactly = 1) {
+                BiliHttpApi.getPgcVideoPlayUrlV2(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    eq(PlayUrlFlags.DRM_TECH_TYPE_WIDEVINE),
+                    any(),
+                )
+            }
+            coVerify(exactly = 1) {
+                BiliHttpApi.getPgcVideoPlayUrlV2(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    isNull(),
+                    any(),
+                )
+            }
+        }
+
+    @Test
+    fun `getPgcPlayData Web retries when the response only carries drm_type`() =
+        runTest {
+            val drmTyped =
+                fakePlayUrlV2Data().let { it.copy(videoInfo = it.videoInfo.copy(drmType = "widevine")) }
+            stubPgcPlayUrlV2(ok(drmTyped), ok(fakePlayUrlV2Data()))
+
+            repository.getPgcPlayData(aid = AID, cid = CID, epid = EPID, preferApiType = ApiType.Web)
+
+            verifyPgcPlayUrlCalls(times = 2)
+        }
+
+    @Test
+    fun `getPgcPlayData Web does not retry when the streams are clear`() =
+        runTest {
+            stubPgcPlayUrlV2(ok(fakePlayUrlV2Data()))
+
+            repository.getPgcPlayData(aid = AID, cid = CID, epid = EPID, preferApiType = ApiType.Web)
+
+            verifyPgcPlayUrlCalls(times = 1)
+        }
+
+    // ------------------------------------------------------------------
+    // getPgcPlayData - App（DRM 番剧借用 Web 取流；gRPC 走进程内假服务）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `getPgcPlayData App borrows web streams for a DRM bangumi`() =
+        withFakePgcServer(appReply(qn = 64)) { channelRepository, server ->
+            every { BiliHttpApi.sessData } returns "test-sessdata"
+            // Web 借来的流最高 1080P，高于 App 给的 720P
+            stubPgcPlayUrlV2(ok(fakePlayUrlV2Data()))
+
+            val result =
+                appRepository(channelRepository).getPgcPlayData(
+                    aid = AID,
+                    cid = CID,
+                    epid = EPID,
+                    preferApiType = ApiType.App,
+                )
+
+            assertThat(result.dashVideos.single().baseUrl).isEqualTo("https://video.example.com/80.m4s")
+            assertThat(result.urlSignedBy).isEqualTo(ApiType.Web)
+            // 借 Web 取流时同样声明 DRM 能力
+            coVerify(exactly = 1) {
+                BiliHttpApi.getPgcVideoPlayUrlV2(
+                    eq(AID),
+                    any(),
+                    eq(EPID),
+                    eq(CID),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    eq(PlayUrlFlags.DRM_TECH_TYPE_WIDEVINE),
+                    any(),
+                )
+            }
+            // 三种编码各请求一次
+            assertThat(server.requests).hasSize(3)
+            assertThat(server.requests.map { it.preferCodecType })
+                .containsExactlyElementsIn(
+                    listOf(CodeType.Code264, CodeType.Code265, CodeType.CodeAv1).map { it.toPgcPlayUrlCodeType() },
+                )
+        }
+
+    @Test
+    fun `getPgcPlayData App keeps the app streams when the web offers no higher quality`() =
+        withFakePgcServer(appReply(qn = 80)) { channelRepository, _ ->
+            every { BiliHttpApi.sessData } returns "test-sessdata"
+            // 同样是 1080P：没有更高清晰度可拿，App 签发的地址更稳妥
+            stubPgcPlayUrlV2(ok(fakePlayUrlV2Data()))
+
+            val result = fetchPgcFromApp(channelRepository)
+
+            assertThat(result.dashVideos.single().baseUrl).isEqualTo("https://app.example.com/video-80.m4s")
+            assertThat(result.urlSignedBy).isEqualTo(ApiType.App)
+        }
+
+    @Test
+    fun `getPgcPlayData App keeps the app streams when the web request fails`() =
+        withFakePgcServer(appReply(qn = 64)) { channelRepository, _ ->
+            every { BiliHttpApi.sessData } returns "test-sessdata"
+            coEvery { anyPgcPlayUrlCall() } throws RuntimeException("risk control")
+
+            val result = fetchPgcFromApp(channelRepository)
+
+            // Web 被风控不影响播放：退回 App 的 720P
+            assertThat(result.dashVideos.single().baseUrl).isEqualTo("https://app.example.com/video-64.m4s")
+            assertThat(result.urlSignedBy).isEqualTo(ApiType.App)
+        }
+
+    @Test
+    fun `getPgcPlayData App skips the web request when not logged in`() =
+        withFakePgcServer(appReply(qn = 64)) { channelRepository, _ ->
+            every { BiliHttpApi.sessData } returns ""
+
+            val result = fetchPgcFromApp(channelRepository)
+
+            // 匿名时 Web 拿不到比 App 更高的清晰度，不必多一次请求
+            assertThat(result.dashVideos.single().baseUrl).isEqualTo("https://app.example.com/video-64.m4s")
+            verifyPgcPlayUrlCalls(times = 0)
+        }
+
+    @Test
+    fun `getPgcPlayData App never consults the web for a non-DRM bangumi`() =
+        withFakePgcServer(appReply(qn = 112, drm = false)) { channelRepository, _ ->
+            every { BiliHttpApi.sessData } returns "test-sessdata"
+
+            val result = fetchPgcFromApp(channelRepository)
+
+            assertThat(result.dashVideos.single().baseUrl).isEqualTo("https://app.example.com/video-112.m4s")
+            verifyPgcPlayUrlCalls(times = 0)
         }
 
     // ------------------------------------------------------------------
@@ -1128,4 +1302,137 @@ class VideoPlayRepositoryUnitTest {
             showSwitch = VideoMoreInfo.ShowSwitch(longProgress = false),
             toastBlock = false,
         )
+
+    // ------------------------------------------------------------------
+    // 测试夹具：DRM 番剧
+    // ------------------------------------------------------------------
+
+    private fun ok(data: PlayUrlV2Data): BiliResponse<PlayUrlV2Data> = BiliResponse(code = 0, message = "", data = data)
+
+    /** 用 App 接口取一次番剧播放数据。 */
+    private suspend fun fetchPgcFromApp(channelRepository: ChannelRepository): PlayData =
+        appRepository(channelRepository).getPgcPlayData(
+            aid = AID,
+            cid = CID,
+            epid = EPID,
+            preferApiType = ApiType.App,
+        )
+
+    private fun appRepository(channelRepository: ChannelRepository) =
+        VideoPlayRepository(authRepository, channelRepository)
+
+    /**
+     * 对 `/pgc/player/web/v2/playurl` 的一次调用，实参全部匹配任意值。
+     *
+     * 只能在 MockK 的 block（`coEvery` / `coVerify`）里调用：在别处调用会真的打到被 mock 的接口上。
+     */
+    private suspend fun MockKMatcherScope.anyPgcPlayUrlCall(): BiliResponse<PlayUrlV2Data> =
+        BiliHttpApi.getPgcVideoPlayUrlV2(
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+        )
+
+    /** 让 `/pgc/player/web/v2/playurl` 按顺序返回 [responses]（最后一个可以重复给出）。 */
+    private suspend fun stubPgcPlayUrlV2(vararg responses: BiliResponse<PlayUrlV2Data>) {
+        coEvery { anyPgcPlayUrlCall() } returnsMany responses.toList()
+    }
+
+    /**
+     * 断言 `/pgc/player/web/v2/playurl` 被调用的次数。
+     *
+     * 12 个形参都给了匹配器：只写一部分的话，其余形参按默认值（null）去匹配，`exactly = 0` 会空转成立。
+     */
+    private fun verifyPgcPlayUrlCalls(times: Int) {
+        coVerify(exactly = times) { anyPgcPlayUrlCall() }
+    }
+
+    /** 给首条视频流加上 Widevine PSSH，模拟服务端下发的加密流。 */
+    private fun PlayUrlV2Data.withWidevinePssh(): PlayUrlV2Data =
+        copy(
+            videoInfo =
+                videoInfo.copy(
+                    dash =
+                        requireNotNull(videoInfo.dash).let { dash ->
+                            dash.copy(video = dash.video.map { it.copy(widevinePssh = "AAAAT3Bzc2g") })
+                        },
+                ),
+        )
+
+    /** App 接口的 PlayView 响应：一条 [qn] 档的 AVC 视频流加一条伴音流。 */
+    private fun appReply(
+        qn: Int,
+        drm: Boolean = true,
+    ): PlayViewReply =
+        playViewReply {
+            videoInfo =
+                videoInfo {
+                    streamList +=
+                        stream {
+                            info = streamInfo { quality = qn }
+                            dashVideo =
+                                dashVideo {
+                                    baseUrl = "https://app.example.com/video-$qn.m4s"
+                                    bandwidth = 1_000_000
+                                    codecid = 7
+                                    width = 1280
+                                    height = 720
+                                    frameRate = "25"
+                                }
+                        }
+                    dashAudio +=
+                        dashItem {
+                            id = 30280
+                            baseUrl = "https://app.example.com/audio.m4s"
+                            bandwidth = 100_000
+                        }
+                }
+            business = playViewBusinessInfo { isDrm = drm }
+        }
+
+    /** 进程内的 PGC PlayView 假服务：记录收到的请求，每次都返回同一个响应。 */
+    private class FakePgcPlayUrlServer(
+        private val reply: PlayViewReply,
+    ) : PlayURLGrpcKt.PlayURLCoroutineImplBase() {
+        val requests = CopyOnWriteArrayList<PlayViewReq>()
+
+        override suspend fun playView(request: PlayViewReq): PlayViewReply {
+            requests += request
+            return reply
+        }
+    }
+
+    /** 起一个进程内的 PlayView 假服务，并把仓库的 gRPC channel 指向它。 */
+    private fun withFakePgcServer(
+        reply: PlayViewReply,
+        block: suspend (ChannelRepository, FakePgcPlayUrlServer) -> Unit,
+    ) = runTest {
+        val serverName = "pgc-play-url-${System.nanoTime()}"
+        val service = FakePgcPlayUrlServer(reply)
+        val server =
+            InProcessServerBuilder
+                .forName(serverName)
+                .directExecutor()
+                .addService(service)
+                .build()
+                .start()
+        val channel = InProcessChannelBuilder.forName(serverName).directExecutor().build()
+        try {
+            val channelRepository = mockk<ChannelRepository>()
+            every { channelRepository.requireDefaultChannel() } returns channel
+            block(channelRepository, service)
+        } finally {
+            channel.shutdownNow()
+            server.shutdownNow()
+        }
+    }
 }

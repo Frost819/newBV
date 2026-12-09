@@ -433,6 +433,9 @@ object BiliHttpApi {
 
     /**
      * 获取剧集视频流 v2
+     *
+     * DRM 番剧要拿到 720P 以上的清晰度必须传 [drmTechType]，
+     * 见 [dev.frost819.newbv.biliapi.entity.PlayUrlFlags.DRM_TECH_TYPE_WIDEVINE]
      */
     suspend fun getPgcVideoPlayUrlV2(
         av: Long? = null,

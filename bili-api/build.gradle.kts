@@ -40,6 +40,7 @@ dependencies {
     testImplementation(libs.truth)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
+    testImplementation(libs.grpc.inprocess)
 }
 
 tasks.named<Test>("test") {

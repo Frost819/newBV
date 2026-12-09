@@ -14,7 +14,9 @@ import kotlinx.serialization.json.JsonElement
  * @param bp 是否可以承包 pcg独有
  * @param vipType 当前用户大会员类型 pcg独有
  * @param vipStatus 当前用户大会员状态 pcg独有
- * @param isDrm 作用尚不明确 pcg独有
+ * @param isDrm 该番剧是否为 DRM 番剧 pcg独有。这类番剧不声明 DRM 能力时只给到 720P，
+ *   见 `dev.frost819.newbv.biliapi.entity.PlayUrlFlags.DRM_TECH_TYPE_WIDEVINE`
+ * @param drmType 下发的加密流所用 DRM 技术（如 `widevine`）；明文流没有该字段
  * @param noRexcode 作用尚不明确 pcg独有
  * @param hasPaid 是否已购买 免费影片始终为 true pcg独有
  * @param status 作用尚不明确 pcg独有
@@ -56,6 +58,8 @@ data class PlayUrlData(
     val vipStatus: Int = 0,
     @SerialName("is_drm")
     val isDrm: Boolean = false,
+    @SerialName("drm_type")
+    val drmType: String? = null,
     @SerialName("no_rexcode")
     val noRexcode: Int = 0,
     @SerialName("has_paid")
@@ -92,7 +96,15 @@ data class PlayUrlData(
     val clipInfoList: List<JsonElement> = emptyList(),
     @SerialName("record_info")
     val recordInfo: RecordInfo? = null,
-)
+) {
+    /**
+     * 服务端下发的是否为需要 DRM 许可的加密流。
+     *
+     * 流条目带 `widevine_pssh`，或 [drmType] 非空。这类流本端解不了密，播放前必须换掉。
+     */
+    val isDrmProtected: Boolean
+        get() = !drmType.isNullOrBlank() || dash?.video.orEmpty().any { !it.widevinePssh.isNullOrBlank() }
+}
 
 @Serializable
 data class PlayUrlV2Data(
@@ -302,6 +314,27 @@ data class DashFlac(
     val audio: DashData? = null,
 )
 
+/**
+ * DASH 音视频流条目。
+ *
+ * B 站的响应会同时给出驼峰命名的同义字段（`baseUrl`、`backupUrl`、`SegmentBase` 等）。
+ * 除 `backupUrl`（数据类沿用了这个拼写）外，这里读的都是下划线命名的那套。
+ *
+ * @param id 视频流为清晰度 qn，音频流为音质标识
+ * @param baseUrl 主线流
+ * @param backupUrl 备用流
+ * @param bandwidth 码率
+ * @param mimeType 媒体类型
+ * @param codecs 编码串
+ * @param width 视频宽度，音频流为 0
+ * @param height 视频高度，音频流为 0
+ * @param frameRate 帧率
+ * @param sar 采样宽高比
+ * @param startWithSap 是否以 SAP 起始
+ * @param segmentBase 分段信息
+ * @param codecId 编码ID
+ * @param widevinePssh Widevine PSSH；只有 DRM 加密流才有，明文流没有该字段
+ */
 @Serializable
 data class DashData(
     val id: Int,
@@ -323,6 +356,8 @@ data class DashData(
     val segmentBase: SegmentBase,
     @SerialName("codecid")
     val codecId: Int,
+    @SerialName("widevine_pssh")
+    val widevinePssh: String? = null,
 )
 
 @Serializable

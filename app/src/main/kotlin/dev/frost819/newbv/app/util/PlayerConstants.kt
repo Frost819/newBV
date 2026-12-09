@@ -16,7 +16,11 @@ object PlayerConstants {
     /** App API 模式的 User-Agent（B 站客户端 UA）。 */
     const val APP_USER_AGENT = "Bilibili Freedoooooom/MarkII"
 
-    /** Web API 模式的 Referer，用于 B 站防盗链验证。 */
+    /**
+     * Web 接口签发的播放地址所要求的 Referer，用于 B 站防盗链验证。
+     *
+     * 必须是 `*.bilibili.com` 下的地址：实测其它站点的 Referer 与不带一样返回 403。
+     */
     const val WEB_REFERER = "https://www.bilibili.com"
 
     /** 根据接口类型获取 User-Agent。 */
@@ -26,7 +30,15 @@ object PlayerConstants {
             ApiType.App -> APP_USER_AGENT
         }
 
-    /** 根据接口类型获取 Referer，App 模式返回 null。 */
+    /**
+     * 根据签发播放地址的接口类型获取 Referer，App 接口返回 null。
+     *
+     * 看的是地址由哪个接口签发，而不是设置里的接口类型：两者可能不一致
+     * （App 接口模式下遇到 DRM 番剧会借用 Web 接口取流）。
+     *
+     * @param apiType 播放地址的签发接口
+     * @return Web 接口签发的地址返回 [WEB_REFERER]；App 接口签发的不带 Referer——带了反而 403
+     */
     fun getReferer(apiType: ApiType): String? =
         when (apiType) {
             ApiType.Web -> WEB_REFERER

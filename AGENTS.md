@@ -1284,6 +1284,48 @@ if (sessData.isEmpty()) {
 }
 ```
 
+#### 11.8.5 番剧分集必须走番剧接口：按 epid 选接口，分集 ID 从详情的 redirect_url 补
+
+**问题**：番剧分集在 Web 接口下报「视频源加载失败」，App 接口下最高只有 720P。§11.8.6 的 DRM 声明、借 Web 取流都做了，现象照旧。
+
+**原因**（2026-12 实测）：播放器从未把番剧当成番剧。`PlayerScreens.kt` 里 `fromSeason` 恒为 `false`，`PlayerViewModel.fetchPlayData` 又按它分支，于是**所有番剧分集都在走普通视频接口**（`/x/player/playurl`、gRPC `PlayViewUnite`），番剧接口一次都没被调到。普通视频接口对 DRM 番剧不提供流：Web 返回 `-404 啥都木有`（`fnval=12240` 时是 `-400`），App 只给到 720P。非 DRM 番剧在普通视频接口上清晰度齐全，所以这个问题一直被盖住。
+
+**解决方案**：
+
+- **按 `epid` 选接口**：`uiState.epid` 非空走 `getPgcPlayData`，否则走 `getPlayData`。不看 `fromSeason`（它恒为 false）。
+- **分集 ID 从详情补**：番剧详情页入口的路由带 `epid`；经视频详情页、搜索、历史、相关视频打开的番剧分集，路由里没有。视频详情的 `redirect_url` 指向番剧页，`VideoDetail.redirectToEp` / `epid` 就是从它解析出来的。`loadVideoDetail` 把它补进 `uiState.epid`（路由已给的优先，且只在 `redirectToEp` 为真时采纳）。
+- **先详情、后取流**：直接进播放器的顺序是 `loadVideoDetail` → `loadVideoWithResources()`，取流时 `epid` 已就位。
+- **播放器内切集**：UGC 合集的播放列表项不带 `epid`，切过去时只能先按普通视频取流；详情异步回来发现是番剧分集，补上 `epid` 并调 `loadVideoWithResources()` 重新取一次（在途的旧请求被取消）。同一个视频内换分 P 时 `epid` 原样保留（分 P 列表项不带它）。
+- **已知遗留**：进度上报仍按普通视频的格式（`fromSeason` / `subType` / `seasonId` 恒为 false / 0），番剧分集的历史记录没有「番剧」角标，也续不上「看到第几集」。
+
+**测试**：`PlayerViewModelTest` 的「取流接口的选择」「番剧分集的分集 ID」两组。
+
+#### 11.8.6 DRM 番剧只给到 720P：请求要声明 DRM 能力
+
+**问题**：部分番剧（如 ss270433）最高只有 720P，网页端和官方 App 有 1080P 高码率、HDR 真彩，大会员账号也一样。
+
+**先确认走的是番剧接口**：下面的声明只对番剧接口有效。番剧分集仍在普通视频接口上时，这些措施一点用都没有，见 §11.8.5。
+
+**原因**：这类番剧是 DRM 番剧（响应里 `is_drm` 为真）。请求不声明 DRM 能力时，Web / App 两个接口都只下发到 720P 的明文流（`accept_quality` 为 `[64, 32, 16]`）。
+
+**解决方案**（2026-12 实测）：
+
+- **Web**：`/pgc/player/web/v2/playurl` 带上 `drm_tech_type=2`（Widevine，`PlayUrlFlags.DRM_TECH_TYPE_WIDEVINE`）后放行到 125（HDR 真彩）/ 112（1080P 高码率）/ 80 / 64 / 32 / 16，**下发的仍是明文流**——init 段是普通的 `avc1` / `hvc1` / `mp4a`，没有 `pssh`、`tenc` 盒，本端不需要 DRM 能力。对非 DRM 番剧没有影响（流列表与不带时逐项一致），匿名请求也接受。
+- **不要换成网页端的新端点 `/ogv/player/playview`**：它带 `drm_tech_type=2` 返回的是真正加密的 Widevine 流（`widevine_pssh` 非空，license 在 `bvc-drm.bilivideo.com`），Media3 1.8 的 `DefaultDrmSessionManager.Builder` 没有设置服务端证书的入口，播不了。
+- **加密流要退回**：万一旧端点也下发了加密流（`PlayUrlData.isDrmProtected`：`drm_type` 非空，或任一视频流带 `widevine_pssh`），重新发一次不带声明的请求。拿到的只有 720P，但至少能播。
+- **App（gRPC）**：`PlayViewReq` 没有对应的字段（只有 `is_close_drm`），声明不了。App 接口模式下遇到 DRM 番剧改为借用 Web 接口取流（`VideoPlayRepository.upgradeDrmFromWeb`）：只在已登录、且 Web 的最高清晰度高于 App 时采用；Web 失败（风控等）不影响播放，保留 App 的结果。
+- 借来的地址请求头不同，见 §11.8.7。
+
+#### 11.8.7 拉流请求头按地址的签发方决定
+
+**问题**：App 接口模式下借用 Web 接口取到的地址，沿用 App 模式的习惯不带 Referer，CDN 返回 403。
+
+**实测**（Web 接口签发的地址）：不带 Referer、Referer 为空、或 Referer 不是 `*.bilibili.com` 都返回 403；`https://www.bilibili.com` 返回 206。UA 用 App 的 `Bilibili Freedoooooom/MarkII` 也可以，但不能是 curl 这类。App 接口签发的地址则相反，带了 Referer 会 403（原版 BV 留下的经验，见 `PlayerConstants.getReferer`，这次没有复测）。
+
+**解决方案**：`PlayData.urlSignedBy` 记录地址由哪个接口签发，`PlayerViewModel.applyMediaHeaders` 在每次 `playUrl` 之前按它下发请求头；还没拿到播放数据时按设置里的接口类型。`ExoMediaPlayer.setHeader` 替换的是数据源工厂的默认请求头，**只对此后创建的 MediaSource 生效**，所以起播和每次重播（换档、回退、换线）之前都要调，不能只在创建播放器时定一次。
+
+**测试**：`PlayerViewModelTest` 的「拉流请求头」一组核对下发的头；`ExoMediaPlayerHeaderTest`（插桩）用本地 MockWebServer 从服务端收到的请求上核对 Referer 确实换掉了。
+
 ### 11.9 bili-api 集成测试与单元测试分离
 
 #### 11.9.1 Source Set 目录分离机制

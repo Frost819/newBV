@@ -10,6 +10,7 @@ import bilibili.playershared.videoVod
 import dev.frost819.newbv.biliapi.entity.ApiType
 import dev.frost819.newbv.biliapi.entity.CodeType
 import dev.frost819.newbv.biliapi.entity.PlayData
+import dev.frost819.newbv.biliapi.entity.PlayUrlFlags
 import dev.frost819.newbv.biliapi.entity.danmaku.DanmakuMask
 import dev.frost819.newbv.biliapi.entity.danmaku.DanmakuMaskType
 import dev.frost819.newbv.biliapi.entity.danmaku.DanmakuMeta
@@ -21,6 +22,9 @@ import dev.frost819.newbv.biliapi.grpc.utils.handleGrpcException
 import dev.frost819.newbv.biliapi.http.BiliHttpApi
 import dev.frost819.newbv.biliapi.http.entity.danmaku.DanmakuData
 import dev.frost819.newbv.biliapi.http.entity.danmaku.toDanmakuDataList
+import dev.frost819.newbv.biliapi.http.entity.video.PlayUrlV2Data
+import dev.frost819.newbv.biliapi.util.BiliLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -122,6 +126,15 @@ class VideoPlayRepository(
             }
         }
 
+    /**
+     * 获取番剧播放数据。
+     *
+     * DRM 番剧（响应里的 `is_drm`）在不声明 DRM 能力时，两个接口都只给到 720P 的明文流，
+     * 大会员也一样。两个接口的应对不同：
+     * - Web：请求里声明 DRM 能力，服务端即下发全清晰度的明文流，
+     *   见 [PlayUrlFlags.DRM_TECH_TYPE_WIDEVINE]
+     * - App：`PlayViewReq` 没有对应的字段，改为借用 Web 接口取流，见 [upgradeDrmFromWeb]
+     */
     suspend fun getPgcPlayData(
         aid: Long?,
         cid: Long?,
@@ -134,21 +147,7 @@ class VideoPlayRepository(
                 "[aid=$aid, cid=$cid, epid=$epid, preferCodec=$preferCodec, preferApiType=$preferApiType]",
         )
         return when (preferApiType) {
-            ApiType.Web -> {
-                val playUrlData =
-                    BiliHttpApi
-                        .getPgcVideoPlayUrlV2(
-                            av = aid,
-                            cid = cid,
-                            epid = epid,
-                            fnval = 4048,
-                            qn = 127,
-                            fnver = 0,
-                            fourk = 1,
-                        ).getResponseData()
-
-                PlayData.fromPlayUrlV2Data(playUrlData)
-            }
+            ApiType.Web -> fetchPgcFromWeb(aid, cid, epid)
 
             ApiType.App -> {
                 withContext(Dispatchers.IO) {
@@ -199,10 +198,88 @@ class VideoPlayRepository(
                             }.reduce { acc, playData ->
                                 acc?.let { playData?.let { acc + playData } ?: acc } ?: playData
                             } ?: throw IllegalStateException("All codec types are failed to get play data")
-                    result
+                    // DRM 番剧在 App 接口上只拿得到 720P，借 Web 接口补全清晰度
+                    val isDrm = replies.any { it != null && it.business.isDrm }
+                    if (isDrm) upgradeDrmFromWeb(aid, cid, epid, result) else result
                 }
             }
         }
+    }
+
+    /**
+     * 经 Web 接口取番剧播放数据。
+     *
+     * 请求始终声明 DRM 能力：DRM 番剧不声明只给到 720P，对普通番剧没有影响。
+     * 万一服务端因此下发了加密流——本端解不了密——退回不带声明的请求。
+     */
+    private suspend fun fetchPgcFromWeb(
+        aid: Long?,
+        cid: Long?,
+        epid: Int,
+    ): PlayData {
+        var playUrlData = fetchPgcPlayUrl(aid, cid, epid, declareDrm = true)
+        if (playUrlData.videoInfo.isDrmProtected) {
+            BiliLogger.warn { "pgc playurl returned DRM-protected streams; retrying without the DRM flag" }
+            playUrlData = fetchPgcPlayUrl(aid, cid, epid, declareDrm = false)
+        }
+        return PlayData.fromPlayUrlV2Data(playUrlData)
+    }
+
+    /**
+     * 请求番剧播放地址（`/pgc/player/web/v2/playurl`）。
+     *
+     * @param declareDrm 是否声明 DRM 能力，见 [PlayUrlFlags.DRM_TECH_TYPE_WIDEVINE]
+     */
+    private suspend fun fetchPgcPlayUrl(
+        aid: Long?,
+        cid: Long?,
+        epid: Int,
+        declareDrm: Boolean,
+    ): PlayUrlV2Data =
+        BiliHttpApi
+            .getPgcVideoPlayUrlV2(
+                av = aid,
+                cid = cid,
+                epid = epid,
+                fnval = 4048,
+                qn = 127,
+                fnver = 0,
+                fourk = 1,
+                drmTechType = if (declareDrm) PlayUrlFlags.DRM_TECH_TYPE_WIDEVINE else null,
+            ).getResponseData()
+
+    /**
+     * DRM 番剧借用 Web 接口取全清晰度的流。
+     *
+     * App 接口对 DRM 番剧只给到 720P，而 `PlayViewReq` 没有可用的 DRM 声明字段；Web 接口声明后
+     * 下发的是明文流（见 [PlayUrlFlags.DRM_TECH_TYPE_WIDEVINE]）。只在 Web 的结果确实有更高
+     * 清晰度时采用。取不到（风控、网络等）不影响播放，保留 App 接口的结果。
+     */
+    private suspend fun upgradeDrmFromWeb(
+        aid: Long?,
+        cid: Long?,
+        epid: Int,
+        appPlayData: PlayData,
+    ): PlayData {
+        // 未登录时 Web 拿不到比 App 更高的清晰度，不必多一次请求
+        if (BiliHttpApi.sessData.isEmpty()) return appPlayData
+
+        val webPlayData =
+            try {
+                fetchPgcFromWeb(aid, cid, epid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                BiliLogger.warn {
+                    "failed to fetch DRM pgc play data from the web api; " +
+                        "keeping the app-api result: [aid=$aid, cid=$cid, epid=$epid], reason=$e"
+                }
+                null
+            } ?: return appPlayData
+
+        val appTopQuality = appPlayData.topQuality ?: return appPlayData
+        val webTopQuality = webPlayData.topQuality ?: return appPlayData
+        return if (webTopQuality > appTopQuality) webPlayData else appPlayData
     }
 
     suspend fun getSubtitle(
