@@ -92,11 +92,19 @@ class ExoMediaPlayer(
             .addInterceptor(MediaRangeInterceptor)
             .build()
 
+    /**
+     * 创建 MediaSource 时使用的默认请求头，[setHeader] 可整体替换。
+     *
+     * 构造时取自 [VideoPlayerOptions.referer]。只承载 Referer，而且同一台设备上两种地址都可能出现
+     * （App 接口模式下借用 Web 接口取流），所以不能只在构造时按接口类型定死。
+     */
+    private var mediaRequestHeaders: Map<String, String> = MediaRequestHeaders.of(options.referer)
+
     private val httpDataSourceFactory =
         OkHttpDataSource.Factory(mediaHttpClient).apply {
             // Range 不能放进默认请求头：seek 时 media3 会用 addHeader 再追加一个，
             // 首包兜底由 MediaRangeInterceptor 在「请求没有 Range」时补。
-            setDefaultRequestProperties(MediaRequestHeaders.of(options.referer))
+            setDefaultRequestProperties(mediaRequestHeaders)
             options.userAgent?.let { setUserAgent(it) }
         }
 
@@ -142,8 +150,20 @@ class ExoMediaPlayer(
         mPlayer?.addListener(this)
     }
 
+    /**
+     * 替换后续媒体请求的默认请求头，对下一次 [playUrl] 创建的 MediaSource 生效。
+     *
+     * 播放地址该不该带 Referer 取决于它是哪个接口签发的（见 [MediaRequestHeaders]），而这一点
+     * 每次取流都可能变，所以由调用方在每次 [playUrl] 之前下发。传入的表会整体替换默认头
+     * （空表即不带任何默认头）；已经建好的 MediaSource 不受影响。
+     *
+     * 这里只管 [MediaRequestHeaders] 承载的头。User-Agent 不在其中，
+     * 仍由 [VideoPlayerOptions.userAgent] 决定。
+     */
     override fun setHeader(headers: Map<String, String>) {
-        // ExoPlayer 通过 dataSourceFactory 设置默认请求头，此方法预留
+        if (headers == mediaRequestHeaders) return
+        mediaRequestHeaders = headers
+        httpDataSourceFactory.setDefaultRequestProperties(headers)
     }
 
     override fun playUrl(

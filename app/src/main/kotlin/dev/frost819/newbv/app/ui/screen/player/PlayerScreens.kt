@@ -46,7 +46,9 @@ fun NavGraphBuilder.videoPlayerScreen(navController: NavController) {
         LaunchedEffect(route.aid) {
             // 返回本页时播放器仍在 ViewModel 中，跳过重复加载以保留进度
             if (playerViewModel.isSessionStarted) return@LaunchedEffect
-            // 1. 设置播放状态（aid/cid/title 等）
+            // 1. 设置播放状态（aid/cid/title 等）。
+            //    fromSeason 恒为 false：番剧分集的进度沿用按 aid/cid 上报，subType / seasonId 用不上；
+            //    取流走番剧接口还是普通视频接口由 epid 决定（PlayerViewModel.fetchPlayData）
             playerViewModel.init(
                 aid = route.aid,
                 cid = route.cid,

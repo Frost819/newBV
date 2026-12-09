@@ -49,6 +49,7 @@ import dev.frost819.newbv.player.CdnSelector
 import dev.frost819.newbv.player.VideoPlayerListener
 import dev.frost819.newbv.player.VideoPlayerOptions
 import dev.frost819.newbv.player.impl.exo.ExoPlayerFactory
+import dev.frost819.newbv.player.impl.exo.MediaRequestHeaders
 import dev.frost819.newbv.player.isNetworkError
 import dev.frost819.newbv.player.toPlaybackErrorMessage
 import kotlinx.coroutines.CancellationException
@@ -352,6 +353,7 @@ class PlayerViewModel
             val matched = videoInfoRepository.videoSharedState.value?.takeIf { it.aid == aid }
             val historyCid = matched?.lastPlayedCid ?: 0L
             val historyTime = matched?.lastPlayedTime ?: 0
+            val redirectedEpid = detail?.takeIf { it.redirectToEp }?.epid
 
             _uiState.update { state ->
                 val targetCid =
@@ -369,6 +371,9 @@ class PlayerViewModel
                     lastPlayed = if (targetCid == historyCid && historyTime > 0) historyTime else 0,
                     authorMid = detail?.author?.mid ?: state.authorMid,
                     authorName = detail?.author?.name ?: state.authorName,
+                    // 经普通视频入口打开的番剧分集（视频详情页、搜索、历史）路由里没有分集 ID。
+                    // 详情的重定向地址指向番剧页，分集 ID 从那里补上，取流才会走番剧接口
+                    epid = state.epid ?: redirectedEpid,
                 )
             }
 
@@ -764,6 +769,9 @@ class PlayerViewModel
          *
          * 同步旧视频进度，更新 UI 状态，重新加载资源。
          * 通过 [videoSwitchEvent] 通知 UI 层协调弹幕/字幕重载。
+         *
+         * 播放列表项不一定带分集 ID（UGC 合集里的番剧分集就没有）。这类视频先按普通视频取流，
+         * 详情回来后若发现是番剧分集，再按番剧接口重新取一次（见 [fetchPlayData]）。
          */
         fun playNewVideo(newVideo: VideoListItem) {
             videoPlayer?.pause()
@@ -783,7 +791,8 @@ class PlayerViewModel
                 it.copy(
                     aid = newVideo.aid,
                     cid = newVideo.cid,
-                    epid = newVideo.epid,
+                    // 同一个视频内换分 P 时分集 ID 不变：分 P 列表项不带它，沿用当前值
+                    epid = newVideo.epid ?: state.epid.takeIf { state.aid == newVideo.aid },
                     seasonId = newVideo.seasonId ?: 0,
                     title = newVideo.title,
                     // 作者信息立即取列表项携带值（相关视频卡片已有），详情加载完成后以详情为准覆盖；
@@ -828,9 +837,14 @@ class PlayerViewModel
                     val sharedState = videoInfoRepository.videoSharedState.value
                     val historyCid = sharedState?.lastPlayedCid ?: 0L
                     val historyTime = sharedState?.lastPlayedTime ?: 0
+                    val redirectedEpid = detail?.takeIf { it.redirectToEp }?.epid
+                    var episodeIdArrivedLate = false
                     _uiState.update { state ->
                         // 快速连续切换时，过期视频的详情不得覆盖当前视频的状态
                         if (state.aid != newVideo.aid) return@update state
+                        // 取流已经按普通视频发出去了。番剧分集在普通视频接口上拿不到完整清晰度
+                        // （DRM 番剧在 Web 接口上直接报错），稍后要按番剧接口重新取一次
+                        episodeIdArrivedLate = redirectedEpid != null && state.epid == null
                         state.copy(
                             lastPlayed =
                                 if (historyCid == newVideo.cid && historyTime > 0) {
@@ -841,8 +855,11 @@ class PlayerViewModel
                             // 详情中的作者信息最权威，覆盖列表项携带的初值
                             authorMid = detail?.author?.mid ?: state.authorMid,
                             authorName = detail?.author?.name ?: state.authorName,
+                            // 番剧分集的身份只在详情的重定向地址里：UGC 合集的列表项不带分集 ID
+                            epid = state.epid ?: redirectedEpid,
                         )
                     }
+                    if (episodeIdArrivedLate) loadVideoWithResources()
                 }
             }
             if (shouldUpdateList) {
@@ -975,10 +992,23 @@ class PlayerViewModel
             val player = videoPlayer ?: return
             _uiState.update { it.copy(playerState = PlayerState.Ready, isBuffering = true) }
             player.pause()
+            applyMediaHeaders(player)
             player.playUrl(urls.videoUrl, urls.audioUrl)
             player.prepare()
             if (position > 0) player.seekTo(position)
             player.start()
+        }
+
+        /**
+         * 按地址来源下发拉流请求头，须在每次 [AbstractVideoPlayer.playUrl] 之前调用。
+         *
+         * Web 接口签发的地址必须带 Referer，App 接口签发的不能带（见 [MediaRequestHeaders]）。
+         * 以地址实际的签发接口为准，而不是设置里的接口类型：App 接口模式下遇到 DRM 番剧会借用
+         * Web 接口取流。还没拿到播放数据时按设置里的接口类型。
+         */
+        private fun applyMediaHeaders(player: AbstractVideoPlayer) {
+            val signedBy = playData?.urlSignedBy ?: getApiType()
+            player.setHeader(MediaRequestHeaders.of(PlayerConstants.getReferer(signedBy)))
         }
 
         /**
@@ -1235,13 +1265,24 @@ class PlayerViewModel
             return PlaybackConfig(qn = targetQualityId, codec = targetCodec, audio = targetAudio)
         }
 
+        /**
+         * 拉取播放数据。
+         *
+         * 有分集 ID（[epid]）就是番剧分集，取流走番剧接口。普通视频接口对 DRM 番剧不提供可用的流：
+         * Web 端点返回 -404「啥都木有」，App 端点只给到 720P
+         * （见 `dev.frost819.newbv.biliapi.entity.PlayUrlFlags.DRM_TECH_TYPE_WIDEVINE`）。
+         * 非 DRM 番剧在普通视频接口上也能播，所以这个问题只在 DRM 番剧上暴露。
+         *
+         * 是不是番剧看 [epid]，不看 [PlayerUiState.fromSeason]：后者目前恒为 false，
+         * 只决定进度上报的类型（番剧沿用按 aid / cid 上报，进度能正确记录）。
+         */
         private suspend fun fetchPlayData(
             aid: Long,
             cid: Long,
             epid: Int,
             apiType: ApiType,
         ): PlayData =
-            if (_uiState.value.fromSeason) {
+            if (epid != 0) {
                 videoPlayRepository.getPgcPlayData(
                     aid = aid,
                     cid = cid,
@@ -1366,6 +1407,7 @@ class PlayerViewModel
                     logger.error { "VideoPlayer is not initialized!" }
                     return
                 }
+            applyMediaHeaders(player)
             player.playUrl(mediaUrls.videoUrl, mediaUrls.audioUrl)
             player.prepare()
             player.start()

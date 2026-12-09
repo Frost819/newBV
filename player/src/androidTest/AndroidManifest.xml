@@ -3,4 +3,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- 测试包只在本机运行：ExoMediaPlayerHeaderTest 用明文 HTTP 的本地 MockWebServer 当媒体源 -->
+    <application android:usesCleartextTraffic="true" />
+
 </manifest>
