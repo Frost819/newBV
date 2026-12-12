@@ -72,6 +72,38 @@ fun findTrack(
 ): DashVideo? = data.dashVideos.firstOrNull { it.quality == quality && trackMatchesCodec(it, codec) }
 
 /**
+ * 画质 ID（qn）对应的标称高度，用作自动选用智能修复流时的分辨率上限。
+ *
+ * 1080P+ 及以上的档位一律按「不限」处理：选这些档位的用户要的是最好画质。
+ */
+fun nominalHeight(qualityId: Int): Int =
+    when (qualityId) {
+        6 -> 240
+        16 -> 360
+        32 -> 480
+        64, 74 -> 720
+        80 -> 1080
+        else -> Int.MAX_VALUE
+    }
+
+/**
+ * 判断是否应自动选用智能修复流。
+ *
+ * 用户限定了较低的默认分辨率时多半是在限码率，修复流比它还高就不替他越过；
+ * 这类视频的修复流仍在清晰度列表里，可以手动选。
+ *
+ * @param preferRemaster 用户是否开启「优先播放智能修复」。
+ * @param remasterHeight 修复流的实际高度（像素）；未知（0）时不自动选用。
+ * @param defaultQualityId 用户默认分辨率（qn），作为分辨率上限。
+ * @return 是否自动选用。
+ */
+fun shouldPreferRemaster(
+    preferRemaster: Boolean,
+    remasterHeight: Int,
+    defaultQualityId: Int,
+): Boolean = preferRemaster && remasterHeight > 0 && remasterHeight <= nominalHeight(defaultQualityId)
+
+/**
  * 按「目标画质优先、逐档降级 + 编码偏好」挑选首个本机可解码的组合。
  *
  * @param data 播放数据。

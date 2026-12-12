@@ -10,6 +10,7 @@ import bilibili.playershared.videoVod
 import dev.frost819.newbv.biliapi.entity.ApiType
 import dev.frost819.newbv.biliapi.entity.CodeType
 import dev.frost819.newbv.biliapi.entity.PlayData
+import dev.frost819.newbv.biliapi.entity.PlayUrlFlags
 import dev.frost819.newbv.biliapi.entity.danmaku.DanmakuMask
 import dev.frost819.newbv.biliapi.entity.danmaku.DanmakuMaskType
 import dev.frost819.newbv.biliapi.entity.danmaku.DanmakuMeta
@@ -19,6 +20,7 @@ import dev.frost819.newbv.biliapi.entity.video.Subtitle
 import dev.frost819.newbv.biliapi.entity.video.VideoShot
 import dev.frost819.newbv.biliapi.grpc.utils.handleGrpcException
 import dev.frost819.newbv.biliapi.http.BiliHttpApi
+import dev.frost819.newbv.biliapi.http.entity.BiliResponse
 import dev.frost819.newbv.biliapi.http.entity.danmaku.DanmakuData
 import dev.frost819.newbv.biliapi.http.entity.danmaku.toDanmakuDataList
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +28,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import bilibili.pgc.gateway.player.v2.PlayURLGrpcKt as PgcPlayURLGrpcKt
+
+/** playurl 接口「请求错误」的业务码：带智能修复标志位的请求被服务端拒绝时返回它。 */
+private const val CODE_BAD_REQUEST = -400
 
 class VideoPlayRepository(
     private val authRepository: AuthRepository,
@@ -47,23 +52,43 @@ class VideoPlayRepository(
                 DMGrpcKt.DMCoroutineStub(channelRepository.requireDefaultChannel())
             }.getOrNull()
 
+    /**
+     * 服务端是否拒绝过智能修复标志位。
+     *
+     * 拒绝过一次后在进程内保持为 true，之后不再携带该标志位，见 [fetchWithRemasterFallback]。
+     * 请求线程读写，故加 [Volatile]。
+     */
+    @Volatile
+    private var remasterFlagRejected = false
+
+    /**
+     * 获取视频播放数据。
+     *
+     * @param aid 视频 AV 号
+     * @param cid 视频 CID
+     * @param preferApiType 优先使用的接口类型
+     * @param requestRemaster 是否请求智能修复流（仅 Web 接口生效）。App gRPC 接口收到该标志位后的
+     *   行为没有验证过，而 gRPC 失败没有业务码可供回退，所以 App 接口保持 `fnval=4048` 不变
+     */
     suspend fun getPlayData(
         aid: Long,
         cid: Long,
         preferApiType: ApiType,
+        requestRemaster: Boolean = false,
     ): PlayData =
         when (preferApiType) {
             ApiType.Web -> {
                 val playUrlData =
-                    BiliHttpApi
-                        .getVideoPlayUrl(
+                    fetchWithRemasterFallback(requestRemaster) { fnval ->
+                        BiliHttpApi.getVideoPlayUrl(
                             av = aid,
                             cid = cid,
-                            fnval = 4048,
+                            fnval = fnval,
                             qn = 127,
                             fnver = 0,
                             fourk = 1,
-                        ).getResponseData()
+                        )
+                    }
                 PlayData.fromPlayUrlData(playUrlData)
             }
 
@@ -122,12 +147,55 @@ class VideoPlayRepository(
             }
         }
 
+    /**
+     * 带「智能修复」标志位请求播放地址，服务端不接受时退回普通请求。
+     *
+     * 未登录的请求带上该标志位会被服务端以 [CODE_BAD_REQUEST] 拒绝（实测），所以匿名一律不带；
+     * 已登录但账号没有修复流权限时是否同样拒绝未知，不能把标志位并进默认请求了事。这里失败一次
+     * 就记住（[remasterFlagRejected]），本进程内不再携带，避免每个视频都多发一次注定失败的请求。
+     *
+     * 风控（-352）、未登录（-101）、网络异常、取消都不重试，按原样抛出：这类失败换成
+     * 普通请求也好不了，重发只会放大风控。
+     *
+     * @param requestRemaster 调用方是否希望拿到智能修复流。
+     * @param request 以给定 `fnval` 发出请求，返回原始响应体（不提取数据）。
+     * @return 响应数据。
+     */
+    private suspend fun <T> fetchWithRemasterFallback(
+        requestRemaster: Boolean,
+        request: suspend (fnval: Int) -> BiliResponse<T>,
+    ): T {
+        val flagged = requestRemaster && !remasterFlagRejected && BiliHttpApi.sessData.isNotEmpty()
+        if (!flagged) return request(PlayUrlFlags.FNVAL_ALL_DASH).getResponseData()
+
+        val response = request(PlayUrlFlags.FNVAL_ALL_DASH_WITH_REMASTER)
+        if (response.code != CODE_BAD_REQUEST) return response.getResponseData()
+
+        remasterFlagRejected = true
+        println(
+            "playurl rejected the remaster flag (code=$CODE_BAD_REQUEST); " +
+                "falling back and disabling the flag for this process",
+        )
+        return request(PlayUrlFlags.FNVAL_ALL_DASH).getResponseData()
+    }
+
+    /**
+     * 获取番剧播放数据。
+     *
+     * @param aid 视频 AV 号，可为空
+     * @param cid 视频 CID，可为空
+     * @param epid 分集 ID
+     * @param preferCodec 偏好的编码
+     * @param preferApiType 优先使用的接口类型
+     * @param requestRemaster 是否请求智能修复流（仅 Web 接口生效），原因同 [getPlayData]
+     */
     suspend fun getPgcPlayData(
         aid: Long?,
         cid: Long?,
         epid: Int,
         preferCodec: CodeType = CodeType.NoCode,
         preferApiType: ApiType,
+        requestRemaster: Boolean = false,
     ): PlayData {
         println(
             "get pgc play data: " +
@@ -136,16 +204,17 @@ class VideoPlayRepository(
         return when (preferApiType) {
             ApiType.Web -> {
                 val playUrlData =
-                    BiliHttpApi
-                        .getPgcVideoPlayUrlV2(
+                    fetchWithRemasterFallback(requestRemaster) { fnval ->
+                        BiliHttpApi.getPgcVideoPlayUrlV2(
                             av = aid,
                             cid = cid,
                             epid = epid,
-                            fnval = 4048,
+                            fnval = fnval,
                             qn = 127,
                             fnver = 0,
                             fourk = 1,
-                        ).getResponseData()
+                        )
+                    }
 
                 PlayData.fromPlayUrlV2Data(playUrlData)
             }

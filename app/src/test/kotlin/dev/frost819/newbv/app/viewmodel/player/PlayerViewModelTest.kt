@@ -314,7 +314,7 @@ class PlayerViewModelTest {
     @Test
     fun `playNewVideo clears playData and resets UI state`() =
         runTest(testDispatcher) {
-            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } coAnswers {
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } coAnswers {
                 delay(Long.MAX_VALUE)
                 error("unreachable")
             }
@@ -334,7 +334,7 @@ class PlayerViewModelTest {
     @Test
     fun `playNewVideo emits videoSwitchEvent`() =
         runTest(testDispatcher) {
-            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } coAnswers {
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } coAnswers {
                 delay(Long.MAX_VALUE)
                 error("unreachable")
             }
@@ -353,7 +353,7 @@ class PlayerViewModelTest {
     fun `playNewVideo pauses old player`() =
         runTest(testDispatcher) {
             setVideoPlayer(mockPlayer)
-            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } coAnswers {
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } coAnswers {
                 delay(Long.MAX_VALUE)
                 error("unreachable")
             }
@@ -366,7 +366,7 @@ class PlayerViewModelTest {
     @Test
     fun `playNewVideo applies author from list item immediately`() =
         runTest(testDispatcher) {
-            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } coAnswers {
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } coAnswers {
                 delay(Long.MAX_VALUE)
                 error("unreachable")
             }
@@ -389,7 +389,7 @@ class PlayerViewModelTest {
     @Test
     fun `playNewVideo overrides author with loaded detail`() =
         runTest(testDispatcher) {
-            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } coAnswers {
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } coAnswers {
                 delay(Long.MAX_VALUE)
                 error("unreachable")
             }
@@ -417,7 +417,7 @@ class PlayerViewModelTest {
     @Test
     fun `playNewVideo clears stale author when list item has none`() =
         runTest(testDispatcher) {
-            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } coAnswers {
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } coAnswers {
                 delay(Long.MAX_VALUE)
                 error("unreachable")
             }
@@ -512,7 +512,7 @@ class PlayerViewModelTest {
     @Test
     fun `playNewVideo clears online watching then refetches for new cid instantly`() =
         runTest(testDispatcher) {
-            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } coAnswers {
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } coAnswers {
                 delay(Long.MAX_VALUE)
                 error("unreachable")
             }
@@ -913,7 +913,7 @@ class PlayerViewModelTest {
             every { Prefs.actionAfterPlay } returns ActionAfterPlay.PlayRelated
             every { videoInfoRepository.relatedVideos } returns
                 MutableStateFlow(listOf(relatedVideo(aid = 999L, cid = 888L)))
-            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } coAnswers {
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } coAnswers {
                 delay(Long.MAX_VALUE)
                 error("unreachable")
             }
@@ -1307,7 +1307,7 @@ class PlayerViewModelTest {
     @Test
     fun `playNewVideo resets media profile from prefs`() =
         runTest(testDispatcher) {
-            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } coAnswers {
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } coAnswers {
                 delay(Long.MAX_VALUE)
                 error("unreachable")
             }
@@ -1641,7 +1641,7 @@ class PlayerViewModelTest {
     fun `loadPlaybackConfig toasts when device cannot decode requested quality`() =
         runTest(testDispatcher) {
             every { Prefs.defaultQuality } returns Resolution.R4K
-            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } returns
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } returns
                 PlayData(
                     dashVideos =
                         listOf(
@@ -1672,7 +1672,7 @@ class PlayerViewModelTest {
         runTest(testDispatcher) {
             every { Prefs.defaultQuality } returns Resolution.R4K
             every { Prefs.defaultVideoCodec } returns VideoCodec.HEVC
-            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } returns
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } returns
                 PlayData(
                     dashVideos = listOf(dashVideo(Resolution.R1080P.code, 7, "avc1.640028")),
                     dashAudios = emptyList(),
@@ -1688,6 +1688,268 @@ class PlayerViewModelTest {
             assertThat(viewModel.uiState.value.mediaProfileState.qualityId)
                 .isEqualTo(Resolution.R1080P.code)
             assertThat(viewModel.uiState.value.mediaProfileState.videoCodec).isEqualTo(VideoCodec.AVC)
+        }
+
+    // ── 智能修复流（qn=100）──────────────────────────────────────
+
+    /** 智能修复流：只有 AVC，720P，qn 固定为 100。 */
+    private val remasterTrack =
+        DashVideo(
+            quality = 100,
+            baseUrl = "https://example.com/remaster-7.m4s",
+            bandwidth = 1_500_000,
+            codecId = 7,
+            width = 1280,
+            height = 720,
+            frameRate = "30",
+            backUrl = emptyList(),
+            codecs = "avc1.64001F",
+        )
+
+    /** 一条 720P 修复流 + 一条 720P 普通流。 */
+    private fun remasterPlayData() =
+        PlayData(
+            dashVideos = listOf(remasterTrack, dashVideo(64, 7, "avc1.64001F", 1280, 720)),
+            dashAudios = listOf(dashAudio(30280)),
+        )
+
+    @Test
+    fun `loadPlaybackConfig always asks the repository for remaster streams`() =
+        runTest(testDispatcher) {
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } returns
+                PlayData(dashVideos = listOf(dashVideo(80, 7, "avc1.640028")), dashAudios = emptyList())
+
+            loadPlaybackConfigForTest(aid = 1L, cid = 2L)
+            advanceUntilIdle()
+
+            // 用户没开「优先播放智能修复」也照常请求：修复流要出现在清晰度列表里供手动选择
+            coVerify(exactly = 1) {
+                videoPlayRepository.getPlayData(
+                    aid = eq(1L),
+                    cid = eq(2L),
+                    preferApiType = any(),
+                    requestRemaster = eq(true),
+                )
+            }
+        }
+
+    @Test
+    fun `loadPlaybackConfig asks the season api for remaster streams too`() =
+        runTest(testDispatcher) {
+            updateUiState { it.copy(fromSeason = true) }
+            coEvery { videoPlayRepository.getPgcPlayData(any(), any(), any(), any(), any(), any()) } returns
+                PlayData(dashVideos = listOf(dashVideo(80, 7, "avc1.640028")), dashAudios = emptyList())
+
+            loadPlaybackConfigForTest(aid = 1L, cid = 2L)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) {
+                videoPlayRepository.getPgcPlayData(
+                    aid = eq(1L),
+                    cid = eq(2L),
+                    epid = eq(0),
+                    preferCodec = any(),
+                    preferApiType = any(),
+                    requestRemaster = eq(true),
+                )
+            }
+        }
+
+    @Test
+    fun `loadPlaybackConfig lists remaster in the quality menu without selecting it`() =
+        runTest(testDispatcher) {
+            every { Prefs.preferRemaster } returns false
+            // 默认分辨率高于所有普通档位：修复流（qn=100）要是混进候选，会被当成「不超过默认值的最高档」选中
+            every { Prefs.defaultQuality } returns Resolution.R1080PPlus
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } returns
+                PlayData(
+                    dashVideos = listOf(remasterTrack, dashVideo(80, 7, "avc1.64001F", 1920, 1080)),
+                    dashAudios = listOf(dashAudio(30280)),
+                )
+
+            viewModel.uiEffect.test {
+                loadPlaybackConfigForTest(aid = 1L, cid = 2L)
+                advanceUntilIdle()
+
+                // 没有降档，就不该提示「当前设备不支持 智能修复」
+                expectNoEvents()
+            }
+
+            val state = viewModel.uiState.value
+            // 修复流作为独立档位列出；用户没开「优先播放智能修复」时仍按默认分辨率选普通流
+            assertThat(state.availableQuality.keys).containsExactly(100, 80)
+            assertThat(state.availableQuality[100]).isEqualTo("智能修复")
+            assertThat(state.mediaProfileState.qualityId).isEqualTo(80)
+        }
+
+    @Test
+    fun `loadPlaybackConfig prefers the remaster stream when the user opted in`() =
+        runTest(testDispatcher) {
+            every { Prefs.preferRemaster } returns true
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } returns remasterPlayData()
+
+            loadPlaybackConfigForTest(aid = 1L, cid = 2L)
+            advanceUntilIdle()
+
+            assertThat(viewModel.uiState.value.mediaProfileState.qualityId).isEqualTo(100)
+            assertThat(viewModel.uiState.value.availableVideoCodec).containsExactly(VideoCodec.AVC)
+        }
+
+    @Test
+    fun `loadPlaybackConfig keeps the regular stream when remaster exceeds the default quality`() =
+        runTest(testDispatcher) {
+            every { Prefs.preferRemaster } returns true
+            every { Prefs.defaultQuality } returns Resolution.R480P
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } returns remasterPlayData()
+
+            loadPlaybackConfigForTest(aid = 1L, cid = 2L)
+            advanceUntilIdle()
+
+            assertThat(viewModel.uiState.value.mediaProfileState.qualityId).isEqualTo(64)
+        }
+
+    @Test
+    fun `loadPlaybackConfig does not fall back onto remaster when a regular quality is undecodable`() =
+        runTest(testDispatcher) {
+            // 回归：qn 100 落在 1080P 与 1080P+ 之间。默认 4K、1080P60 本机解不了时，
+            // 「不高于目标的最高档」的下一档就是它——修复流不能被当成普通档位顶上去
+            every { Prefs.defaultQuality } returns Resolution.R4K
+            every { Prefs.preferRemaster } returns false
+            every { videoCapabilityProvider.isDecodable(match { it.codec == VideoCodec.HEVC }) } returns false
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any(), any()) } returns
+                PlayData(
+                    dashVideos =
+                        listOf(
+                            remasterTrack,
+                            dashVideo(116, 12, "hev1.1.6.L120.90"),
+                            dashVideo(80, 7, "avc1.640028"),
+                        ),
+                    dashAudios = emptyList(),
+                )
+
+            loadPlaybackConfigForTest(aid = 1L, cid = 2L)
+            advanceUntilIdle()
+
+            assertThat(viewModel.uiState.value.mediaProfileState.qualityId).isEqualTo(80)
+        }
+
+    @Test
+    fun `updateMediaProfile switching to remaster plays its url with a codec it actually has`() =
+        runTest(testDispatcher) {
+            setVideoPlayer(mockPlayer)
+            every { mockPlayer.currentPosition } returns 0L
+            setPlayData(
+                PlayData(
+                    dashVideos = listOf(remasterTrack, dashVideo(80, 12, "hev1.1.6.L150.90")),
+                    dashAudios = listOf(dashAudio(30280)),
+                ),
+            )
+            updateUiState {
+                it.copy(
+                    mediaProfileState =
+                        MediaProfileState(
+                            qualityId = 80,
+                            videoCodec = VideoCodec.HEVC,
+                            audio = Audio.A192K,
+                        ),
+                )
+            }
+
+            viewModel.updateMediaProfile(MediaProfileSettingAction.SetQuality(100))
+            advanceUntilIdle()
+
+            // 修复流只有 AVC：编码跟着换，状态里不能记着一个实际没在播的 HEVC
+            assertThat(viewModel.uiState.value.mediaProfileState.videoCodec).isEqualTo(VideoCodec.AVC)
+            verify { mockPlayer.playUrl(match { it.contains("remaster-7") }, any()) }
+        }
+
+    @Test
+    fun `updateMediaProfile never falls back from a regular quality onto the remaster stream`() =
+        runTest(testDispatcher) {
+            setVideoPlayer(mockPlayer)
+            every { mockPlayer.currentPosition } returns 0L
+            // 只有修复流，而用户选的是普通档位：解析必须失败，而不是按 qn 排序偷偷播修复流
+            setPlayData(PlayData(dashVideos = listOf(remasterTrack), dashAudios = emptyList()))
+            updateUiState {
+                it.copy(
+                    mediaProfileState =
+                        MediaProfileState(
+                            qualityId = 80,
+                            videoCodec = VideoCodec.AVC,
+                            audio = Audio.A192K,
+                        ),
+                )
+            }
+
+            viewModel.updateMediaProfile(MediaProfileSettingAction.SetQuality(64))
+            advanceUntilIdle()
+
+            verify(exactly = 0) { mockPlayer.playUrl(any(), any()) }
+            assertThat(viewModel.uiState.value.playerState).isInstanceOf(PlayerState.Error::class.java)
+        }
+
+    @Test
+    fun `onVideoDecodeUnsupported falls back from remaster to a regular quality`() =
+        runTest(testDispatcher) {
+            setVideoPlayer(mockPlayer)
+            every { mockPlayer.currentPosition } returns 1000L
+            setPlayData(remasterPlayData())
+            updateUiState {
+                it.copy(
+                    mediaProfileState =
+                        MediaProfileState(
+                            qualityId = 100,
+                            videoCodec = VideoCodec.AVC,
+                            audio = Audio.A192K,
+                        ),
+                )
+            }
+
+            getVideoPlayerListener().onVideoDecodeUnsupported()
+            advanceUntilIdle()
+
+            assertThat(viewModel.uiState.value.mediaProfileState.qualityId).isEqualTo(64)
+            verify { mockPlayer.playUrl(match { it.contains("64-7") }, any()) }
+        }
+
+    @Test
+    fun `onVideoDecodeUnsupported never falls back onto the remaster stream`() =
+        runTest(testDispatcher) {
+            // 默认 4K、当前 1080P60 解不了：按 qn 排序的下一档是修复流（100），回退必须跳过它
+            every { Prefs.defaultQuality } returns Resolution.R4K
+            every { videoCapabilityProvider.isDecodable(match { it.codec == VideoCodec.HEVC }) } returns false
+            setVideoPlayer(mockPlayer)
+            every { mockPlayer.currentPosition } returns 1000L
+            setPlayData(
+                PlayData(
+                    dashVideos =
+                        listOf(
+                            remasterTrack,
+                            dashVideo(116, 12, "hev1.1.6.L120.90"),
+                            dashVideo(80, 7, "avc1.640028"),
+                        ),
+                    dashAudios = listOf(dashAudio(30280)),
+                ),
+            )
+            updateUiState {
+                it.copy(
+                    mediaProfileState =
+                        MediaProfileState(
+                            qualityId = 116,
+                            videoCodec = VideoCodec.HEVC,
+                            audio = Audio.A192K,
+                        ),
+                )
+            }
+
+            viewModel.uiEffect.test {
+                getVideoPlayerListener().onVideoDecodeUnsupported()
+                advanceUntilIdle()
+                awaitItem()
+            }
+
+            assertThat(viewModel.uiState.value.mediaProfileState.qualityId).isEqualTo(80)
+            verify { mockPlayer.playUrl(match { it.contains("80-7") }, any()) }
         }
 
     // ── loadVideoDetail cid tests ────────────────────────────

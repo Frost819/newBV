@@ -12,6 +12,7 @@ import dev.frost819.newbv.app.entity.player.VideoAspectRatio
 import dev.frost819.newbv.app.entity.player.VideoListItem
 import dev.frost819.newbv.app.ui.action.player.MediaProfileSettingAction
 import dev.frost819.newbv.app.ui.component.settings.displayName
+import dev.frost819.newbv.app.ui.component.settings.qualityDisplayName
 import dev.frost819.newbv.app.ui.state.player.MediaProfileState
 import dev.frost819.newbv.app.ui.state.player.PlayerState
 import dev.frost819.newbv.app.ui.state.player.PlayerUiEffect
@@ -25,11 +26,13 @@ import dev.frost819.newbv.app.util.collectCodecs
 import dev.frost819.newbv.app.util.findTrack
 import dev.frost819.newbv.app.util.orderQualities
 import dev.frost819.newbv.app.util.pickDecodableProfile
+import dev.frost819.newbv.app.util.shouldPreferRemaster
 import dev.frost819.newbv.app.util.toPlaybackLoadErrorMessage
 import dev.frost819.newbv.app.util.trackMatchesCodec
 import dev.frost819.newbv.biliapi.entity.ApiType
 import dev.frost819.newbv.biliapi.entity.DashVideo
 import dev.frost819.newbv.biliapi.entity.PlayData
+import dev.frost819.newbv.biliapi.entity.PlayUrlFlags
 import dev.frost819.newbv.biliapi.entity.video.HeartbeatVideoType
 import dev.frost819.newbv.biliapi.entity.video.VideoDetail
 import dev.frost819.newbv.biliapi.entity.video.VideoPage
@@ -915,7 +918,11 @@ class PlayerViewModel
             val old = _uiState.value.mediaProfileState
             val new =
                 when (action) {
-                    is MediaProfileSettingAction.SetQuality -> old.copy(qualityId = action.qualityId)
+                    is MediaProfileSettingAction.SetQuality ->
+                        old.copy(
+                            qualityId = action.qualityId,
+                            videoCodec = codecForQuality(action.qualityId, old.videoCodec),
+                        )
                     is MediaProfileSettingAction.SetVideoCodec -> old.copy(videoCodec = action.codec)
                     is MediaProfileSettingAction.SetAudio -> old.copy(audio = action.audio)
                 }
@@ -948,6 +955,26 @@ class PlayerViewModel
         }
 
         // ── 解码回退 ──────────────────────────────────────────────
+
+        /**
+         * 换到 [qualityId] 后应使用的编码。
+         *
+         * 原编码在新档位可用就保留；不可用时取本机可解码的首选编码——否则状态里会记着一个
+         * 实际没在播的编码（典型场景：切到只有 AVC 的智能修复流时，原编码是 HEVC）。
+         */
+        private fun codecForQuality(
+            qualityId: Int,
+            current: VideoCodec,
+        ): VideoCodec {
+            if (current in codecsFor(qualityId)) return current
+            val data = playData ?: return current
+            return pickDecodableProfile(
+                data = data.videosOnly(remaster = isRemaster(qualityId)),
+                requestedQualityId = qualityId,
+                preferredCodec = current,
+                capabilityProvider = videoCapabilityProvider,
+            )?.codec ?: current
+        }
 
         /**
          * 清除回退状态（切集 / 手动切换媒体格式时调用）。
@@ -999,7 +1026,7 @@ class PlayerViewModel
                 return
             }
 
-            val qualityName = Resolution.fromCode(next.quality).displayName
+            val qualityName = qualityDisplayName(next.quality)
             val codecName = next.codec.displayName
             _uiEffect.emit(PlayerUiEffect.ShowToast("当前编码不受支持，正在回退到 $qualityName · $codecName"))
 
@@ -1088,7 +1115,8 @@ class PlayerViewModel
          */
         private fun nextDecodeCandidate(current: MediaProfileState): PlaybackCandidate? {
             val data = playData ?: return null
-            val qualities = orderQualities(data.dashVideos.map { it.quality }, Prefs.defaultQuality.code)
+            // 解码回退一律回到普通流：修复流解不了时换它的另一个编码意义不大，普通档位更稳
+            val qualities = orderQualities(data.regularVideos.map { it.quality }, Prefs.defaultQuality.code)
             val codecOrder =
                 listOf(
                     Prefs.defaultVideoCodec,
@@ -1183,10 +1211,17 @@ class PlayerViewModel
             val playData = fetchPlayData(aid, cid, epid, apiType)
             this.playData = playData
 
+            // 智能修复流（qn=100）单列：它不是分辨率档位，混进画质表会被当成 1080P~1080P+ 之间的档位
+            val hasRemaster = playData.remasterVideos.isNotEmpty()
             val resolutionMap =
-                playData.dashVideos.associate { video ->
+                playData.regularVideos.associate { video ->
                     video.quality to Resolution.fromCode(video.quality).name
-                }
+                } +
+                    if (hasRemaster) {
+                        mapOf(PlayUrlFlags.REMASTER_QUALITY to PlayUrlFlags.REMASTER_LABEL)
+                    } else {
+                        emptyMap<Int, String>()
+                    }
 
             val availableAudioList =
                 buildList {
@@ -1195,9 +1230,16 @@ class PlayerViewModel
                     playData.flac?.let { add(Audio.fromCode(it.codecId)) }
                 }.distinct()
 
-            val requestedQualityId = calculateTargetQuality(resolutionMap.keys, Prefs.defaultQuality.code)
-            // 能力感知选流：目标画质优先、逐档降级；同档按编码偏好，取第一个本机可解码的组合
-            val candidate = pickProfile(requestedQualityId)
+            val requestedQualityId =
+                calculateTargetQuality(
+                    resolutionMap.keys - PlayUrlFlags.REMASTER_QUALITY,
+                    Prefs.defaultQuality.code,
+                )
+            // 能力感知选流：目标画质优先、逐档降级；同档按编码偏好，取第一个本机可解码的组合。
+            // 智能修复优先：用户开启且修复流不超过「默认分辨率」时，在修复流里选可解码的组合
+            val remasterCandidate = pickRemasterProfile(playData)
+            val regularCandidate = pickProfile(requestedQualityId)
+            val candidate = remasterCandidate ?: regularCandidate
             val targetQualityId = candidate?.quality ?: requestedQualityId
             val availableCodecs = codecsFor(targetQualityId)
             val targetCodec =
@@ -1206,12 +1248,13 @@ class PlayerViewModel
                     ?: availableCodecs.minByOrNull { it.ordinal }
             val targetAudio = calculateTargetAudio(availableAudioList, Prefs.defaultAudio)
 
-            // 因设备解码能力而降档时提示用户实际使用的组合（服务端缺档不提示）
+            // 因设备解码能力而降档时提示用户实际使用的组合（服务端缺档不提示）。
+            // 一律按普通档位计算：修复流的 qn 不是分辨率，拿来比大小没有意义
             decodeFallbackNotice(
                 requestedQualityId = requestedQualityId,
-                selected = candidate,
+                selected = regularCandidate,
                 preferredCodec = Prefs.defaultVideoCodec,
-                targetQualityCodecs = availableCodecs,
+                targetQualityCodecs = codecsFor(regularCandidate?.quality ?: requestedQualityId),
             )?.let { message ->
                 viewModelScope.launch { _uiEffect.emit(PlayerUiEffect.ShowToast(message)) }
             }
@@ -1235,6 +1278,13 @@ class PlayerViewModel
             return PlaybackConfig(qn = targetQualityId, codec = targetCodec, audio = targetAudio)
         }
 
+        /**
+         * 拉取播放数据。
+         *
+         * 始终请求智能修复流：已登录时它与普通流在同一次响应里返回。是否真的带上标志位、
+         * 被服务端拒绝后如何回退由 [VideoPlayRepository] 决定。拿到的修复流只影响清晰度列表里
+         * 有没有「智能修复」这一项，不会被自动选中（见 [pickRemasterProfile]）。
+         */
         private suspend fun fetchPlayData(
             aid: Long,
             cid: Long,
@@ -1256,9 +1306,15 @@ class PlayerViewModel
                             }
                         },
                     preferApiType = apiType,
+                    requestRemaster = true,
                 )
             } else {
-                videoPlayRepository.getPlayData(aid = aid, cid = cid, preferApiType = apiType)
+                videoPlayRepository.getPlayData(
+                    aid = aid,
+                    cid = cid,
+                    preferApiType = apiType,
+                    requestRemaster = true,
+                )
             }
 
         private fun calculateTargetQuality(
@@ -1295,16 +1351,39 @@ class PlayerViewModel
             codec: VideoCodec,
         ): DashVideo? = playData?.let { findTrack(it, quality, codec) }
 
-        /** 能力感知选流（对当前 [playData] 取）。 */
+        /** 能力感知选流，只在普通流里选（对当前 [playData] 取）。 */
         private fun pickProfile(requestedQualityId: Int): PlaybackCandidate? =
             playData?.let {
                 pickDecodableProfile(
-                    data = it,
+                    data = it.videosOnly(remaster = false),
                     requestedQualityId = requestedQualityId,
                     preferredCodec = Prefs.defaultVideoCodec,
                     capabilityProvider = videoCapabilityProvider,
                 )
             }
+
+        /**
+         * 在智能修复流里选本机可解码的组合，不满足条件时返回 null。
+         *
+         * 返回 null 的情况：视频没有当前账号可播放的修复流；用户没有开启「优先播放智能修复」；
+         * 修复流分辨率超过用户的默认分辨率（见 [shouldPreferRemaster]）；修复流本机都解不了。
+         */
+        private fun pickRemasterProfile(data: PlayData): PlaybackCandidate? {
+            val remaster = data.videosOnly(remaster = true)
+            val tallest = remaster.dashVideos.maxByOrNull { it.height } ?: return null
+            if (!shouldPreferRemaster(Prefs.preferRemaster, tallest.height, Prefs.defaultQuality.code)) {
+                return null
+            }
+            return pickDecodableProfile(
+                data = remaster,
+                requestedQualityId = PlayUrlFlags.REMASTER_QUALITY,
+                preferredCodec = Prefs.defaultVideoCodec,
+                capabilityProvider = videoCapabilityProvider,
+            )
+        }
+
+        /** 是否处于智能修复档位（qn 固定为 [PlayUrlFlags.REMASTER_QUALITY]）。 */
+        private fun isRemaster(qualityId: Int): Boolean = qualityId == PlayUrlFlags.REMASTER_QUALITY
 
         private suspend fun resolveMediaUrls(
             qn: Int? = null,
@@ -1317,12 +1396,16 @@ class PlayerViewModel
             val targetCodec = codec ?: state.mediaProfileState.videoCodec
             val targetAudio = audio ?: state.mediaProfileState.audio
 
+            // 智能修复流与普通流分属两个池子，兜底也不能串：否则选普通档位失败时会
+            // 落到修复流上（按 qn 排序它排在 1080P 前面），选修复流失败时会落到普通流上
+            val pool = data.videosOnly(remaster = isRemaster(targetQn)).dashVideos
+
             // 优先按目标画质 + 目标编码匹配（Web 用 codecs 串，App 退用 codecId），
-            // 再退到同画质任意流，最后才全局兜底。
+            // 再退到同画质任意流，最后才在池内全局兜底。
             val foundVideo =
-                data.dashVideos.firstOrNull { it.quality == targetQn && trackMatchesCodec(it, targetCodec) }
-                    ?: data.dashVideos.firstOrNull { it.quality == targetQn }
-                    ?: data.dashVideos.firstOrNull()
+                pool.firstOrNull { it.quality == targetQn && trackMatchesCodec(it, targetCodec) }
+                    ?: pool.firstOrNull { it.quality == targetQn }
+                    ?: pool.firstOrNull()
                     ?: return null
 
             val videoUrls = mutableListOf<String?>()

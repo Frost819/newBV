@@ -203,4 +203,53 @@ class PlaybackSelectionTest {
         // codecs 为空时用 codecId 兜底
         assertThat(trackMatchesCodec(dashVideo(80, 12, ""), VideoCodec.HEVC)).isTrue()
     }
+
+    // ===== 智能修复 =====
+
+    @Test
+    fun `nominalHeight maps qn to nominal heights and treats 1080P and above as unlimited`() {
+        assertThat(nominalHeight(6)).isEqualTo(240)
+        assertThat(nominalHeight(32)).isEqualTo(480)
+        assertThat(nominalHeight(74)).isEqualTo(720)
+        assertThat(nominalHeight(80)).isEqualTo(1080)
+        assertThat(nominalHeight(112)).isEqualTo(Int.MAX_VALUE)
+        assertThat(nominalHeight(120)).isEqualTo(Int.MAX_VALUE)
+    }
+
+    @Test
+    fun `shouldPreferRemaster requires the user to opt in`() {
+        assertThat(shouldPreferRemaster(preferRemaster = false, remasterHeight = 720, defaultQualityId = 80)).isFalse()
+    }
+
+    @Test
+    fun `shouldPreferRemaster stays within the default quality ceiling`() {
+        assertThat(shouldPreferRemaster(preferRemaster = true, remasterHeight = 720, defaultQualityId = 80)).isTrue()
+        assertThat(shouldPreferRemaster(preferRemaster = true, remasterHeight = 1080, defaultQualityId = 80)).isTrue()
+        // 用户把默认分辨率限在 480P：多半是在限码率，720P 的修复流不自动选用
+        assertThat(shouldPreferRemaster(preferRemaster = true, remasterHeight = 720, defaultQualityId = 32)).isFalse()
+        // 1080P+ 档位视为不限
+        assertThat(shouldPreferRemaster(preferRemaster = true, remasterHeight = 1080, defaultQualityId = 120)).isTrue()
+    }
+
+    @Test
+    fun `shouldPreferRemaster declines when the remaster height is unknown`() {
+        assertThat(shouldPreferRemaster(preferRemaster = true, remasterHeight = 0, defaultQualityId = 120)).isFalse()
+    }
+
+    @Test
+    fun `pickDecodableProfile on regular videos never picks the remaster stream`() {
+        // qn 100 落在 80 与 112 之间：默认 1080P+ 时，「不高于目标的最高档」会先撞上它
+        val data =
+            playData(
+                listOf(
+                    dashVideo(100, 7, "avc1.64001F", width = 1280, height = 720),
+                    dashVideo(80, 7, "avc1.640028"),
+                ),
+            )
+
+        val candidate =
+            pickDecodableProfile(data.videosOnly(remaster = false), 112, VideoCodec.AVC, capability(VideoCodec.AVC))
+
+        assertThat(candidate).isEqualTo(PlaybackCandidate(80, VideoCodec.AVC))
+    }
 }

@@ -34,7 +34,7 @@ import dev.frost819.newbv.data.datastore.VideoCodec
 /**
  * 音视频设置页。
  *
- * 画质/编码/音轨/倍速/播放结束动作/快捷键/软解。
+ * 画质/编码/音轨/倍速/播放结束动作/快捷键/软解/智能修复。
  */
 @Composable
 fun AudioVideoSetting(modifier: Modifier = Modifier) {
@@ -55,6 +55,7 @@ fun AudioVideoSetting(modifier: Modifier = Modifier) {
     var playerCustomShortcuts by remember { mutableStateOf(PlayerCustomShortcutsStore.get()) }
 
     var enableSoftwareVideoDecoder by remember { mutableStateOf(Prefs.enableSoftwareVideoDecoder) }
+    var preferRemaster by remember { mutableStateOf(Prefs.preferRemaster) }
     var showPlayerDebugInfo by remember { mutableStateOf(Prefs.showPlayerDebugInfo) }
     var autoSelectCdn by remember { mutableStateOf(Prefs.autoSelectCdn) }
 
@@ -109,6 +110,15 @@ fun AudioVideoSetting(modifier: Modifier = Modifier) {
             onCheckedChange = {
                 enableSoftwareVideoDecoder = it
                 Prefs.enableSoftwareVideoDecoder = it
+            },
+        )
+        SettingSwitchListItem(
+            title = "优先播放智能修复",
+            supportText = "服务端修复画质后的独立清晰度（需大会员）；不超过默认分辨率时自动选用",
+            checked = preferRemaster,
+            onCheckedChange = {
+                preferRemaster = it
+                Prefs.preferRemaster = it
             },
         )
         SettingSwitchListItem(

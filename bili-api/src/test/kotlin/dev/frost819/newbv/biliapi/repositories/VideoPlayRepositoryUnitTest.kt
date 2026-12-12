@@ -20,6 +20,7 @@ import dev.frost819.newbv.biliapi.http.entity.video.VideoMoreInfo
 import dev.frost819.newbv.biliapi.http.entity.video.VideoShot
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import kotlinx.coroutines.test.runTest
@@ -159,6 +160,104 @@ class VideoPlayRepositoryUnitTest {
             }
         }
 
+    // ------------------------------------------------------------------
+    // getPlayData - Web（智能修复标志位）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `getPlayData Web with requestRemaster sends fnval 12240 when logged in`() =
+        runTest {
+            every { BiliHttpApi.sessData } returns "test-sessdata"
+            coEvery {
+                BiliHttpApi.getVideoPlayUrl(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } returns
+                BiliResponse(code = 0, message = "", data = fakePlayUrlDataWithDash())
+
+            repository.getPlayData(aid = AID, cid = CID, preferApiType = ApiType.Web, requestRemaster = true)
+
+            coVerify(exactly = 1) {
+                BiliHttpApi.getVideoPlayUrl(av = eq(AID), cid = eq(CID), fnval = eq(12240), qn = eq(127))
+            }
+        }
+
+    @Test
+    fun `getPlayData Web with requestRemaster skips the flag when not logged in`() =
+        runTest {
+            every { BiliHttpApi.sessData } returns ""
+            coEvery {
+                BiliHttpApi.getVideoPlayUrl(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } returns
+                BiliResponse(code = 0, message = "", data = fakePlayUrlDataWithDash())
+
+            repository.getPlayData(aid = AID, cid = CID, preferApiType = ApiType.Web, requestRemaster = true)
+
+            // 匿名带标志位必然 -400，没有重试价值：直接发普通请求
+            coVerify(exactly = 1) { BiliHttpApi.getVideoPlayUrl(any(), any(), any(), qn = any(), fnval = eq(4048)) }
+            coVerify(exactly = 0) { BiliHttpApi.getVideoPlayUrl(any(), any(), any(), qn = any(), fnval = eq(12240)) }
+        }
+
+    @Test
+    fun `getPlayData Web falls back to fnval 4048 after the server rejects the flag`() =
+        runTest {
+            every { BiliHttpApi.sessData } returns "test-sessdata"
+            coEvery {
+                BiliHttpApi.getVideoPlayUrl(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } returnsMany
+                listOf(
+                    BiliResponse(code = -400, message = "请求错误", data = null),
+                    BiliResponse(code = 0, message = "", data = fakePlayUrlDataWithDash()),
+                )
+
+            val result =
+                repository.getPlayData(
+                    aid = AID,
+                    cid = CID,
+                    preferApiType = ApiType.Web,
+                    requestRemaster = true,
+                )
+
+            assertThat(result.dashVideos).hasSize(1)
+            coVerify(exactly = 1) { BiliHttpApi.getVideoPlayUrl(any(), any(), any(), qn = any(), fnval = eq(12240)) }
+            coVerify(exactly = 1) { BiliHttpApi.getVideoPlayUrl(any(), any(), any(), qn = any(), fnval = eq(4048)) }
+        }
+
+    @Test
+    fun `getPlayData Web remembers the rejected flag and stops sending it`() =
+        runTest {
+            every { BiliHttpApi.sessData } returns "test-sessdata"
+            val ok = BiliResponse(code = 0, message = "", data = fakePlayUrlDataWithDash())
+            coEvery {
+                BiliHttpApi.getVideoPlayUrl(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } returnsMany
+                listOf(BiliResponse(code = -400, message = "请求错误", data = null), ok, ok)
+
+            // 第二个视频仍然请求智能修复：服务端已经拒绝过，不该再发一次注定失败的请求
+            repository.getPlayData(aid = AID, cid = CID, preferApiType = ApiType.Web, requestRemaster = true)
+            repository.getPlayData(aid = AID + 1, cid = CID, preferApiType = ApiType.Web, requestRemaster = true)
+
+            coVerify(exactly = 1) { BiliHttpApi.getVideoPlayUrl(any(), any(), any(), qn = any(), fnval = eq(12240)) }
+            coVerify(exactly = 2) { BiliHttpApi.getVideoPlayUrl(any(), any(), any(), qn = any(), fnval = eq(4048)) }
+        }
+
+    @Test
+    fun `getPlayData Web does not retry when the flagged request hits risk control`() =
+        runTest {
+            every { BiliHttpApi.sessData } returns "test-sessdata"
+            coEvery {
+                BiliHttpApi.getVideoPlayUrl(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } returns
+                BiliResponse(code = -352, message = "risk control", data = null)
+
+            assertThrows<RiskControlException> {
+                repository.getPlayData(aid = AID, cid = CID, preferApiType = ApiType.Web, requestRemaster = true)
+            }
+
+            // 风控换成普通请求也好不了，重发只会放大风控
+            coVerify(exactly = 1) {
+                BiliHttpApi.getVideoPlayUrl(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+        }
+
     @Test
     fun `getPlayData Web throws RiskControlException on code -352`() =
         runTest {
@@ -252,6 +351,49 @@ class VideoPlayRepositoryUnitTest {
                     cid = eq(CID),
                     epid = eq(EPID),
                     fnval = eq(4048),
+                    qn = eq(127),
+                    fnver = eq(0),
+                    fourk = eq(1),
+                )
+            }
+        }
+
+    @Test
+    fun `getPgcPlayData Web with requestRemaster sends fnval 12240 when logged in`() =
+        runTest {
+            every { BiliHttpApi.sessData } returns "test-sessdata"
+            coEvery {
+                BiliHttpApi.getPgcVideoPlayUrlV2(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns
+                BiliResponse(code = 0, message = "", data = fakePlayUrlV2Data())
+
+            repository.getPgcPlayData(
+                aid = AID,
+                cid = CID,
+                epid = EPID,
+                preferApiType = ApiType.Web,
+                requestRemaster = true,
+            )
+
+            coVerify(exactly = 1) {
+                BiliHttpApi.getPgcVideoPlayUrlV2(
+                    av = eq(AID),
+                    cid = eq(CID),
+                    epid = eq(EPID),
+                    fnval = eq(12240),
                     qn = eq(127),
                     fnver = eq(0),
                     fourk = eq(1),

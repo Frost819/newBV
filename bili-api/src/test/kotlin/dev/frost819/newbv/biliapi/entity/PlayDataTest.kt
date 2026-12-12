@@ -1658,4 +1658,57 @@ class PlayDataTest {
     }
 
     // endregion
+
+    // region ---- 智能修复流分流 ----
+
+    /** 构造一条指定 qn 的视频流。 */
+    private fun track(quality: Int) =
+        DashVideo(
+            quality = quality,
+            baseUrl = "http://cdn.test/video-$quality.m4s",
+            bandwidth = 1_000_000,
+            codecId = 7,
+            width = 1280,
+            height = 720,
+            frameRate = "30",
+            backUrl = emptyList(),
+            codecs = "avc1.64001F",
+        )
+
+    @Test
+    fun `remasterVideos keeps only qn 100 and regularVideos keeps the rest`() {
+        val data = PlayData(dashVideos = listOf(track(100), track(64), track(32)), dashAudios = emptyList())
+
+        assertThat(data.remasterVideos.map { it.quality }).containsExactly(100)
+        assertThat(data.regularVideos.map { it.quality }).containsExactly(64, 32).inOrder()
+    }
+
+    @Test
+    fun `videosOnly for remaster keeps only qn 100 and leaves audio untouched`() {
+        val audio =
+            DashAudio(
+                baseUrl = "http://cdn.test/audio.m4s",
+                bandwidth = 1,
+                codecId = 30280,
+                backUrl = emptyList(),
+            )
+        val data = PlayData(dashVideos = listOf(track(100), track(64)), dashAudios = listOf(audio))
+
+        val remaster = data.videosOnly(remaster = true)
+
+        assertThat(remaster.dashVideos.map { it.quality }).containsExactly(100)
+        assertThat(remaster.dashAudios).containsExactly(audio)
+    }
+
+    @Test
+    fun `videosOnly for regular drops remaster tracks so quality ordering never picks them`() {
+        val data = PlayData(dashVideos = listOf(track(100), track(80), track(64)), dashAudios = emptyList())
+
+        // qn 100 落在 80 与 112 之间：不先分流的话「不高于目标的最高档」会把它当成普通档位
+        val regular = data.videosOnly(remaster = false)
+
+        assertThat(regular.dashVideos.map { it.quality }).containsExactly(80, 64).inOrder()
+    }
+
+    // endregion
 }

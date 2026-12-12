@@ -1,6 +1,7 @@
 package dev.frost819.newbv.app.ui.component.settings
 
 import dev.frost819.newbv.biliapi.entity.IpFamilyPreference
+import dev.frost819.newbv.biliapi.entity.PlayUrlFlags
 import dev.frost819.newbv.data.datastore.ActionAfterPlay
 import dev.frost819.newbv.data.datastore.ApiType
 import dev.frost819.newbv.data.datastore.Audio
@@ -10,6 +11,19 @@ import dev.frost819.newbv.data.datastore.PlaySpeed
 import dev.frost819.newbv.data.datastore.Resolution
 import dev.frost819.newbv.data.datastore.ThemeMode
 import dev.frost819.newbv.data.datastore.VideoCodec
+
+/**
+ * 按画质 ID（qn）取显示名称。
+ *
+ * 智能修复流（qn=[PlayUrlFlags.REMASTER_QUALITY]）单独命名：它的 qn 不是分辨率，
+ * 经 [Resolution.fromCode] 会被当成未知档位而显示成「1080P」。
+ */
+fun qualityDisplayName(qualityId: Int): String =
+    if (qualityId == PlayUrlFlags.REMASTER_QUALITY) {
+        PlayUrlFlags.REMASTER_LABEL
+    } else {
+        Resolution.fromCode(qualityId).displayName
+    }
 
 /** 画质显示名称。 */
 val Resolution.displayName: String
