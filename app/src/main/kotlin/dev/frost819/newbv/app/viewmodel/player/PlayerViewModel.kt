@@ -1281,9 +1281,12 @@ class PlayerViewModel
         /**
          * 拉取播放数据。
          *
-         * 始终请求智能修复流：已登录时它与普通流在同一次响应里返回。是否真的带上标志位、
-         * 被服务端拒绝后如何回退由 [VideoPlayRepository] 决定。拿到的修复流只影响清晰度列表里
-         * 有没有「智能修复」这一项，不会被自动选中（见 [pickRemasterProfile]）。
+         * 番剧取流时始终请求智能修复流：它和普通流在同一次响应里返回，要不要带标志位、被服务端
+         * 拒绝后如何回退由 [VideoPlayRepository] 决定。拿到的修复流只影响清晰度列表里有没有
+         * 「智能修复」这一项，不会被自动选中（见 [pickRemasterProfile]）。
+         *
+         * 普通视频取流不带标志位：App 接口在默认请求下就下发修复流，Web 接口则一律拒绝带标志位的
+         * 请求（原因见 [VideoPlayRepository.getPlayData]）。
          */
         private suspend fun fetchPlayData(
             aid: Long,
@@ -1313,7 +1316,6 @@ class PlayerViewModel
                     aid = aid,
                     cid = cid,
                     preferApiType = apiType,
-                    requestRemaster = true,
                 )
             }
 

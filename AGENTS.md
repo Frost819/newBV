@@ -1132,6 +1132,17 @@ Prefs 是全局单例，测试时需注意：
 3. 需要挂起 mock 时用 `coAnswers { CompletableDeferred<T>().await() }`（永久挂起且不调度虚拟时间任务），不要用 `awaitCancellation()`
 4. 含无限任务的入口函数（如 `init()`）在测试中避免与 `advanceUntilIdle` 同用；断言同步状态变更的用例可不进 `runTest`
 
+#### 11.5.5 测 gRPC 分支：用假的通道，应答在 halfClose 时送回
+
+**问题**：仓库层的 gRPC 分支只有「通道为 null」的用例，取流逻辑里「请求了什么、合并了什么」没有单测。
+
+**解决方案**：不引入进程内的 gRPC 服务，`VideoPlayRepositoryUnitTest` 里用 MockK 造一个 `ManagedChannel`，`newCall` 按方法全名返回一个假的 `ClientCall`，把请求交给处理函数、把应答直接送回监听器（`repositoryWithChannel` / `FakeClientCall`）。
+
+两个容易踩的坑：
+
+- **应答不能在 `request()` 里送回**。grpc-kotlin 的一元调用顺序是 start → request（先要一个应答的名额）→ sendMessage → halfClose，`request()` 到来时请求还没送出，此时读到的请求是 null。应答放在 `halfClose()` 里送。
+- **处理函数跑在 gRPC 的发送线程上，多个请求同时调用它**。在里面用普通的 `MutableList` 记请求、用 `var` 计数会丢数据（三个并发请求只记到两个，而且是偶发的）。用 `CopyOnWriteArrayList`、`AtomicInteger`。
+
 ### 11.6 构建与部署
 
 #### 11.6.1 ADB 安装降级
@@ -1284,20 +1295,33 @@ if (sessData.isEmpty()) {
 }
 ```
 
-#### 11.8.5 playurl 的智能修复标志位不能无条件带
+#### 11.8.5 智能修复流：四个取流接口各有各的取法
 
 **问题**：想支持「智能修复」流（qn=100），把 playurl 请求的 `fnval` 从 4048 改成 12240（多一位 8192）之后，未登录用户所有视频都报「请求错误」。
 
-**原因**（2026-12 实测，`/x/player/playurl`，请求参数与 App 的匿名请求一致）：未登录的请求只要 `fnval` 带上 8192 这一位，服务端就返回 `-400`。14 个视频里 `fnval=4048` 全部 `code=0`，`fnval=12240` 全部 `-400`。文档也写明 qn=100 需要登录、大会员。
+**原因**（2026-12-13 实测：先匿名测，再用已登录的大会员账号在同一批视频上测）：同一个标志位，四个接口的行为互不相同。
 
-**解决方案**：`VideoPlayRepository.fetchWithRemasterFallback`——已登录才带这一位；服务端返回 `-400` 就退回 4048 重发一次，并在进程内记住，之后的视频不再带；风控（-352）、未登录（-101）等其他错误码不重试，照常抛出。
+| 接口 | 带 `fnval=12240` | 是否下发 qn=100 |
+|---|---|---|
+| Web 普通视频 `/x/player/playurl` | 一律 `-400`，未登录（14 个视频）和已登录的大会员（11 个）都一样 | 从不 |
+| Web 番剧 `/pgc/player/web/v2/playurl` | `code=0`，未登录的请求也接受 | **带上才下发**，AVC 和 HEVC 各一条 |
+| App 普通视频（gRPC `PlayViewUnite`） | 与 `4048` 的返回逐项相同，不报错 | `4048` 下**就下发**，AVC 和 HEVC 各一条 |
+| App 番剧（gRPC `PlayView`） | 与 `4048` 的返回逐项相同（`qn=100`、`fnval=8208` 也试过） | **从不**下发，只在 `video_info.quality` 里把 100 报成最高画质 |
 
-另外两条约束：
+样本是 11 个番剧分集，其中 6 个有修复流。「入站必刷」的 98 个普通视频里没有发现带修复流的，所以 Web 普通视频接口对「真有修复流的普通视频」是否可用，没有样本可测。两种方式签发的修复流地址实测都能取到（Web 签发的要带 Referer，App 签发的不带，与现有的拉流请求头一致）。
+
+**解决方案**：
+
+- **Web 番剧接口**（`VideoPlayRepository.fetchWithRemasterFallback`）：已登录才带这一位；服务端返回 `-400` 就退回 4048 重发一次，并在进程内记住，之后的视频不再带；风控（-352）、未登录（-101）等其他错误码不重试，照常抛出。
+- **Web 普通视频接口**不带这一位：带上只会多一次注定失败的请求。
+- **App 普通视频接口**不用改请求，`fnval` 保持 4048；响应里的修复流由 `PlayData.remasterVideos` 分流。
+- **App 番剧接口**报了最高画质 100 却没下发时，`fetchRemasterFromUnite` 按同一集的 aid + cid 向普通视频接口（`PlayViewUnite`）要三种编码，只把其中 qn=100 且带地址的 DASH 流并进番剧接口的结果，音频和试看状态仍以番剧接口的为准；任何一次失败只是少一种编码。
+
+另外一条约束：
 
 - **qn=100 不是分辨率**，数值落在 1080P（80）与 1080P+（112）之间。`Resolution.fromCode(100)` 会落到默认的 `R1080P`，「不高于目标画质的最高档」这类选流逻辑会把它当成普通档位。选流前用 `PlayData.videosOnly(remaster)` 分流，排序、降级、解码回退都只在各自的池子里做。
-- **App 接口（gRPC）没有带这一位**：App 接口收到它之后的行为没有验证过，gRPC 失败也没有业务码可供回退，所以 `fnval` 保持 4048，App 接口下不会请求智能修复流。
 
-**测试**：`VideoPlayRepositoryUnitTest` 的「智能修复标志位」一组、`PlayDataTest` 的「智能修复流分流」一组、`PlayerViewModelTest` 的「智能修复流」一组。
+**测试**：`VideoPlayRepositoryUnitTest` 里 Web 的两组「智能修复」用例，以及用假的 gRPC 通道走完整 App 分支的两组（取法见 §11.5.5）；`PlayDataTest` 的「智能修复流分流」一组；`PlayerViewModelTest` 的「智能修复流」一组。
 
 ### 11.9 bili-api 集成测试与单元测试分离
 
