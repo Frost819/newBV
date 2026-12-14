@@ -1500,18 +1500,27 @@ suspend fun loadVideoDetail(aid: Long, bvid: String = "") {
 }
 ```
 
-#### 11.10.8 播放器↔详情页路由：保留播放器 + 播放器单例
+#### 11.10.8 播放器↔详情页路由：播放器墓碑化（保证同一时刻只有一个活播放器）
 
 **目标行为**：
 - 播放器内点“详情”**始终在播放器之上新开详情页**，播放器保留（返回后可继续播放）；即使下层已是详情页也再开一层，保证“从播放器打开详情”语义一致。
-- 浏览链路（`详情 → 播放 → 播放器 → 详情 → 推荐详情`）全部保留，可逐步返回原始播放器。
-- 详情页里点播放（含 `showVideoInfo=false` 时相关视频直接播放）用 `popUpTo<VideoPlayerRoute> { inclusive = true }`，**保证返回栈中只有一个播放器**；代价是旧播放器及其上方从播放器打开的详情页会一并弹出（线性返回栈无法只删中间播放器）。
+- 浏览链路（`详情 → 播放 → 播放器 → 详情 → 推荐详情`）全部保留，可逐步返回。
+- 详情页里点播放（含 `showVideoInfo=false` 时相关视频直接播放）**不再使用 `popUpTo`**（它会把旧播放器上方的中间页面一并弹掉），统一走 `NavController.navigateToVideoPlayer(route)`。
+
+**约束**：`PlayerViewModel` / `DanmakuViewModel` 持有 ExoPlayer 与弹幕引擎，`VideoInfoRepository` 是全局单例，所以必须“同一时刻只有一个**活**播放器”，而不是“栈里只有一个播放器条目”。
+
+**墓碑机制**（详见 `docs/播放器路由单例方案.md`）：
+1. 新播放器条目首次组合时 `markOtherPlayersSuperseded()`，给栈中其它播放器条目的 `savedStateHandle[KEY_PLAYER_SUPERSEDED] = true`（放播放器侧而非 navigate 入口，能兜住绕过 helper 的导航）。
+2. 释放走 `PlayerSessionRegistry`（条目 → 释放回调，弱键、一次性）：`VideoPlayerEntry` 登记 `detachPlayer()` + 弹幕 `release()`，`markOtherPlayersSuperseded()` 打标记时同时触发。**不能**让 ViewModel 观察 `SavedStateHandle`：`NavBackStackEntry.savedStateHandle` 与 Hilt 注入给 ViewModel 的是两个实例（`createSavedStateHandle()` 按 ViewModel 另分一槽，只共享保存/恢复通道），写入互不可见。
+3. `composable<VideoPlayerRoute>` 先检查标记（**早于任何 `hiltViewModel()`**）：已取代 → `SupersededPlayerPassThrough`（不绘制内容 + 位于栈顶时自动 `popBackStack()`，铺任何背景色都会在对应主题下闪一下），回退时等价于跳过；转场置 `None`。
+4. 同视频快捷返回：栈顶下方紧邻的播放器未被取代且 aid 相同（cid 为 0 或相同）时直接 `popBackStack()`，不新建。当前 aid/cid 由 `VideoPlayerEntry` 监听 `PlayerViewModel.uiState` 回写到**条目的** `savedStateHandle`（播放器内切集不改路由参数），判定为纯函数 `canReturnToExistingPlayer`。
 
 **历史坑**：曾把 `onGoToVideoDetail` 改成无条件 `popBackStack()`，在“直进播放器”（`showVideoInfo=false`，来源→播放器，无下层详情页）时会误退出到来源页而非打开详情。现统一由 `NavController.navigateToVideoDetailFromPlayer(aid)` 处理（恒 `navigate(VideoDetailRoute)`）。
 
 **关键辅助**（`app/ui/navigation/`）：
 - `navigateToVideoDetailFromPlayer(aid)` — 播放器内打开详情
-- `navigateFromVideoCard(data, forceDetail)` — 视频卡统一导航：番剧（有 EP ID）→ 番剧详情；否则按 `showVideoInfo` 进详情或直进播放器（`popUpTo<VideoPlayerRoute>{inclusive}` 保证播放器单例）；`forceDetail=true` 用于卡片“详情”操作
+- `navigateToVideoPlayer(route)` — 打开播放器的唯一入口（快捷返回 / 入栈并取代旧播放器）
+- `navigateFromVideoCard(data, forceDetail)` — 视频卡统一导航：番剧（有 EP ID）→ 番剧详情；否则按 `showVideoInfo` 进详情或经 `navigateToVideoPlayer` 直进播放器；`forceDetail=true` 用于卡片“详情”操作
 
 #### 11.10.9 断点续播/切集后弹幕引擎时钟不对齐（长时间无弹幕）
 

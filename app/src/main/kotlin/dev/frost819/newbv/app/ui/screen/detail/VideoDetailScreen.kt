@@ -89,6 +89,7 @@ import dev.frost819.newbv.app.ui.navigation.UserSpaceRoute
 import dev.frost819.newbv.app.ui.navigation.VideoDetailRoute
 import dev.frost819.newbv.app.ui.navigation.VideoPlayerRoute
 import dev.frost819.newbv.app.ui.navigation.navigateFromVideoCard
+import dev.frost819.newbv.app.ui.navigation.navigateToVideoPlayer
 import dev.frost819.newbv.app.util.ToastUtils
 import dev.frost819.newbv.app.util.toWanString
 import dev.frost819.newbv.app.viewmodel.comment.CommentViewModel
@@ -274,7 +275,7 @@ private fun VideoDetailContent(
             onPlayVideo = {
                 val playCid = lastPlayedCid.takeIf { it != 0L } ?: detail.cid
                 viewModel.updateVideoList(detail.aid, playCid, detail.title)
-                navController.navigate(
+                navController.navigateToVideoPlayer(
                     VideoPlayerRoute(
                         aid = detail.aid,
                         cid = playCid,
@@ -282,10 +283,7 @@ private fun VideoDetailContent(
                         title = detail.title,
                         cover = detail.cover,
                     ),
-                ) {
-                    popUpTo<VideoPlayerRoute> { inclusive = true }
-                    launchSingleTop = true
-                }
+                )
             },
             onClickUp = {
                 navController.navigate(
@@ -309,17 +307,14 @@ private fun VideoDetailContent(
             lastPlayedTime = lastPlayedTime,
             onClick = { page ->
                 viewModel.updateVideoList(detail.aid, page.cid, detail.title)
-                navController.navigate(
+                navController.navigateToVideoPlayer(
                     VideoPlayerRoute(
                         aid = detail.aid,
                         cid = page.cid,
                         title = detail.title,
                         cover = detail.cover,
                     ),
-                ) {
-                    popUpTo<VideoPlayerRoute> { inclusive = true }
-                    launchSingleTop = true
-                }
+                )
             },
             onShowPartListDialog = { showPartListDialog = true },
             focusSaver = focusSaver,
@@ -334,17 +329,14 @@ private fun VideoDetailContent(
                     lastPlayedTime = lastPlayedTime,
                     onClick = { episode ->
                         viewModel.updateVideoList(sectionIndex)
-                        navController.navigate(
+                        navController.navigateToVideoPlayer(
                             VideoPlayerRoute(
                                 aid = episode.aid,
                                 cid = episode.cid,
                                 title = episode.title,
                                 cover = episode.cover,
                             ),
-                        ) {
-                            popUpTo<VideoPlayerRoute> { inclusive = true }
-                            launchSingleTop = true
-                        }
+                        )
                     },
                     onShowListDialog = {
                         seasonDialogSectionIndex = sectionIndex
@@ -377,17 +369,14 @@ private fun VideoDetailContent(
             onSelect = { page ->
                 showPartListDialog = false
                 viewModel.updateVideoList(detail.aid, page.cid, detail.title)
-                navController.navigate(
+                navController.navigateToVideoPlayer(
                     VideoPlayerRoute(
                         aid = detail.aid,
                         cid = page.cid,
                         title = detail.title,
                         cover = detail.cover,
                     ),
-                ) {
-                    popUpTo<VideoPlayerRoute> { inclusive = true }
-                    launchSingleTop = true
-                }
+                )
             },
         )
     }
@@ -402,17 +391,14 @@ private fun VideoDetailContent(
             onSelect = { episode ->
                 showSeasonListDialog = false
                 viewModel.updateVideoList(seasonDialogSectionIndex)
-                navController.navigate(
+                navController.navigateToVideoPlayer(
                     VideoPlayerRoute(
                         aid = episode.aid,
                         cid = episode.cid,
                         title = episode.title,
                         cover = episode.cover,
                     ),
-                ) {
-                    popUpTo<VideoPlayerRoute> { inclusive = true }
-                    launchSingleTop = true
-                }
+                )
             },
         )
     }

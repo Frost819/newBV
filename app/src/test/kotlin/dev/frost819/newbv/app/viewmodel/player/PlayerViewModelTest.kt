@@ -1048,6 +1048,59 @@ class PlayerViewModelTest {
         }
 
     @Test
+    fun `detachPlayer cancels pending auto play countdown`() =
+        runTest(testDispatcher) {
+            // Given: 播放已结束，「播放首个相关视频」倒计时进行中
+            every { Prefs.actionAfterPlay } returns ActionAfterPlay.PlayRelated
+            every { videoInfoRepository.relatedVideos } returns
+                MutableStateFlow(listOf(relatedVideo(aid = 999L, cid = 888L)))
+            coEvery { videoPlayRepository.getPlayData(any(), any(), any()) } coAnswers {
+                delay(Long.MAX_VALUE)
+                error("unreachable")
+            }
+            setVideoPlayer(mockPlayer)
+            viewModel.checkAndPlayNext()
+            runCurrent()
+            assertThat(viewModel.uiState.value.showSkipToNextEp).isTrue()
+
+            // When: 条目被新播放器取代，残留的 ViewModel 被 detach
+            viewModel.detachPlayer()
+
+            // Then: 倒计时被取消且提示隐藏，过点后不会在死 ViewModel 里切集
+            assertThat(viewModel.uiState.value.showSkipToNextEp).isFalse()
+            advanceTimeBy(PlayerConstants.COUNTDOWN_DURATION_MS + 1_000L)
+            runCurrent()
+
+            assertThat(viewModel.uiState.value.aid).isNotEqualTo(999L)
+            verify(exactly = 0) { mockPlayer.playUrl(any(), any()) }
+        }
+
+    @Test
+    fun `detachPlayer clears remaining tip flags`() =
+        runTest(testDispatcher) {
+            viewModel.init(
+                aid = 1L,
+                cid = 2L,
+                epid = null,
+                title = "t",
+                lastPlayed = 0,
+                fromSeason = false,
+                subType = 0,
+                seasonId = 0,
+                authorName = "",
+            )
+            runCurrent()
+
+            viewModel.detachPlayer()
+            runCurrent()
+
+            val state = viewModel.uiState.value
+            assertThat(state.showBackToStart).isFalse()
+            assertThat(state.showPreviewTip).isFalse()
+            assertThat(state.shortcutTipText).isNull()
+        }
+
+    @Test
     fun `detachPlayer does nothing when player is null`() =
         runTest(testDispatcher) {
             viewModel.detachPlayer()

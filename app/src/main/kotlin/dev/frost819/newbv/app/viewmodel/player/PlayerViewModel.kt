@@ -498,8 +498,17 @@ class PlayerViewModel
             newPlayer.speed = initialSpeed
         }
 
-        /** 释放播放器资源，同步进度到 B 站。 */
+        /**
+         * 释放播放器资源，同步进度到 B 站。
+         *
+         * 同时取消所有**尚未执行**的延时任务（加载、自动连播、回到开头提示、提示栏）。
+         * 本方法除了在页面真正销毁（`onCleared`）时调用，也会在条目被新播放器取代
+         * （墓碑化，经 `PlayerSessionRegistry` 触发）时调用；后者场景下 `viewModelScope` 仍然存活，若不取消，倒计时到点
+         * 会继续换集、加载任务会继续跑，并写入共享的 `VideoInfoRepository`，
+         * 污染正在播放的另一个播放器。
+         */
         fun detachPlayer() {
+            // 先上报进度：它会在 detachedWorkScope 上发起最后一次心跳，不能用下方的取消影响它
             syncProgress(scope = detachedWorkScope, isDetaching = true)
             videoPlayer?.release()
             videoPlayer = null
@@ -507,6 +516,19 @@ class PlayerViewModel
             stopDebugInfoUpdater()
             stopOnlineWatchingPolling()
             clockUpdateJob?.cancel()
+            loadVideoJob?.cancel()
+            playNextCountdownJob?.cancel()
+            backToStartCountdownJob?.cancel()
+            previewTipCountdownJob?.cancel()
+            shortcutTipJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    showSkipToNextEp = false,
+                    showBackToStart = false,
+                    showPreviewTip = false,
+                    shortcutTipText = null,
+                )
+            }
         }
 
         /** 播放/暂停切换。 */
