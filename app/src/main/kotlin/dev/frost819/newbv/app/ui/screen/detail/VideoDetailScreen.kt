@@ -49,7 +49,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -424,20 +423,42 @@ private fun VideoDetailContent(
     }
 }
 
+/**
+ * 收藏夹选择弹窗。
+ *
+ * 打开后焦点落在第一个收藏夹上，方向键可在收藏夹之间移动，确认键切换选中状态。
+ * 选中状态用复选框图标标示，与焦点态本身（TV Material3 的聚焦底色）区分开。
+ *
+ * @param folders 用户收藏夹列表。
+ * @param selectedFolderIds 视频当前所在的收藏夹 ID 集合。
+ * @param onDismiss 关闭弹窗回调。
+ * @param onUpdate 选中集合变化回调。
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun FavoriteFolderDialog(
+internal fun FavoriteFolderDialog(
     folders: List<FavoriteFolderMetadata>,
     selectedFolderIds: Set<Long>,
     onDismiss: () -> Unit,
     onUpdate: (List<Long>) -> Unit,
 ) {
     val selectedIds = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
-    val defaultFocusRequester = remember { FocusRequester() }
+    val firstFolderFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(selectedFolderIds) {
         selectedIds.clear()
         selectedIds.addAll(selectedFolderIds)
+    }
+
+    // 焦点只在这里请求一次。不要把 FocusRequester 放在容器上并用
+    // onGloballyPositioned 请求：该回调不是一次性的，布局位置变化时会再次触发，
+    // 而对容器 requestFocus 总是落到第一个可聚焦子项。收藏夹列表在弹窗打开后
+    // 才加载完、或弹窗因内容尺寸变化重新居中时，焦点就会被拉回第一个收藏夹
+    // （#354 / #372）。收藏夹列表可能晚于弹窗到达，所以以非空作为触发条件。
+    LaunchedEffect(folders.isNotEmpty()) {
+        if (folders.isNotEmpty()) {
+            runCatching { firstFolderFocusRequester.requestFocus() }
+        }
     }
 
     Dialog(
@@ -447,10 +468,7 @@ private fun FavoriteFolderDialog(
         Box(
             modifier =
                 Modifier
-                    .focusRequester(defaultFocusRequester)
-                    .onGloballyPositioned {
-                        runCatching { defaultFocusRequester.requestFocus() }
-                    }.width(500.dp)
+                    .width(500.dp)
                     .clip(MaterialTheme.shapes.large)
                     .background(MaterialTheme.colorScheme.surface)
                     .padding(20.dp),
@@ -472,51 +490,53 @@ private fun FavoriteFolderDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     folders.forEachIndexed { index, folder ->
-                        val selected = selectedIds.contains(folder.id)
-                        androidx.tv.material3.FilterChip(
-                            selected = selected,
-                            // 用复选框图标标示选中状态：TV Material3 的 FilterChip 在聚焦态下
-                            // focusedContainerColor 与 focusedSelectedContainerColor 都是浅底反色，
-                            // 选中/未选中几乎看不出差别，只能靠图标区分。
-                            // 图标槽位常驻（选中/未选中各画一个图标），chip 宽度恒定，
-                            // 切换选中时焦点框和目标位置不会跳动；也不使用 Checkbox 组件，
-                            // 避免多出一个可聚焦节点。
-                            leadingIcon = {
-                                Icon(
-                                    modifier = Modifier.size(20.dp),
-                                    imageVector =
-                                        if (selected) {
-                                            Icons.Rounded.CheckBox
-                                        } else {
-                                            Icons.Rounded.CheckBoxOutlineBlank
-                                        },
-                                    contentDescription = null,
-                                )
-                            },
-                            onClick = {
+                        // 用收藏夹 ID 作为 key，列表刷新时保留节点身份，避免焦点被重置。
+                        androidx.compose.runtime.key(folder.id) {
+                            val selected = selectedIds.contains(folder.id)
+                            val toggle = {
                                 if (selectedIds.contains(folder.id)) {
                                     selectedIds.remove(folder.id)
                                 } else {
                                     selectedIds.add(folder.id)
                                 }
                                 onUpdate(selectedIds.toList())
-                            },
-                            modifier =
-                                Modifier.touchClickable(
-                                    onClick = {
-                                        if (selectedIds.contains(folder.id)) {
-                                            selectedIds.remove(folder.id)
-                                        } else {
-                                            selectedIds.add(folder.id)
-                                        }
-                                        onUpdate(selectedIds.toList())
-                                    },
-                                ),
-                        ) {
-                            Text(
-                                text = folder.title,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
+                            }
+                            androidx.tv.material3.FilterChip(
+                                selected = selected,
+                                // 用复选框图标标示选中状态：TV Material3 的 FilterChip 在聚焦态下
+                                // focusedContainerColor 与 focusedSelectedContainerColor 都是浅底反色，
+                                // 选中/未选中几乎看不出差别，只能靠图标区分。
+                                // 图标槽位常驻（选中/未选中各画一个图标），chip 宽度恒定，
+                                // 切换选中时焦点框和目标位置不会跳动；也不使用 Checkbox 组件，
+                                // 避免多出一个可聚焦节点。
+                                leadingIcon = {
+                                    Icon(
+                                        modifier = Modifier.size(20.dp),
+                                        imageVector =
+                                            if (selected) {
+                                                Icons.Rounded.CheckBox
+                                            } else {
+                                                Icons.Rounded.CheckBoxOutlineBlank
+                                            },
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = toggle,
+                                modifier =
+                                    Modifier
+                                        .then(
+                                            if (index == 0) {
+                                                Modifier.focusRequester(firstFolderFocusRequester)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ).touchClickable(onClick = toggle),
+                            ) {
+                                Text(
+                                    text = folder.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
                         }
                     }
                 }

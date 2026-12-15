@@ -1041,6 +1041,31 @@ Card(
 
 **常见遗漏**：LazyRow / LazyColumn 中的可点击 item（如 Tag Chip、相关视频卡片）容易忘记接入焦点追踪，导致从这些 item 跳转返回后焦点恢复到其他元素。
 
+#### 11.2.6 弹窗初始焦点不要用 `onGloballyPositioned` 请求
+
+**问题**：收藏夹弹窗打开后，按方向键把焦点移到下一个收藏夹，光标会立刻弹回第一个（「默认收藏夹」，见 #354 / #372）。
+
+**原因**：为了等布局完成，弹窗在容器上写了 `focusRequester(...).onGloballyPositioned { requestFocus() }`。`onGloballyPositioned` 不是「布局完成时回调一次」：布局位置变化时会再次回调；而对容器 `requestFocus()` 总是落到第一个可聚焦子项。于是弹窗重新布局（例如收藏夹列表在打开后才加载完成、弹窗因内容变化重新居中）时，焦点就被拉回第一个收藏夹，表现为「刚移过去又弹回来」。
+
+**解决方案**：把 `FocusRequester` 放在**首个可聚焦子项**上，用 `LaunchedEffect` 请求一次；列表是动态的，用 `key(id)` 保持节点身份。不要用容器 + 全局位置回调做初始聚焦。
+
+```kotlin
+val firstItemRequester = remember { FocusRequester() }
+LaunchedEffect(items.isNotEmpty()) {
+    if (items.isNotEmpty()) runCatching { firstItemRequester.requestFocus() }
+}
+items.forEachIndexed { index, item ->
+    key(item.id) {
+        FilterChip(
+            modifier = Modifier.then(
+                if (index == 0) Modifier.focusRequester(firstItemRequester) else Modifier,
+            ),
+            ...
+        )
+    }
+}
+```
+
 ### 11.3 StateFlow 与 Compose
 
 #### 11.3.1 必须用 collectAsState()
