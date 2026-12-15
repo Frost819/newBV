@@ -21,6 +21,7 @@ import dev.frost819.newbv.app.util.PlaybackCandidate
 import dev.frost819.newbv.app.util.PlayerConstants
 import dev.frost819.newbv.app.util.VideoCapabilityProvider
 import dev.frost819.newbv.app.util.VideoDecodeProfile
+import dev.frost819.newbv.app.util.closedRangeOnlyHostsLast
 import dev.frost819.newbv.app.util.collectCodecs
 import dev.frost819.newbv.app.util.findTrack
 import dev.frost819.newbv.app.util.orderQualities
@@ -1365,16 +1366,16 @@ class PlayerViewModel
             val audioCandidates = officialCdnCandidates(audioUrls)
 
             // 开启自动选源时对候选测速排序（结果按 host 缓存），否则沿用原有顺序
-            // 测速用的是封口 Range，测不出「拒绝开区间 Range」的节点，所以排序放在测速之后
+            // 测速用的是闭区间 Range，测不出只接受闭区间的节点，所以排序放在测速之后
             videoCdnCandidates =
                 (if (Prefs.autoSelectCdn) cdnSelector.rank(videoCandidates) else videoCandidates)
-                    .openRangeRejectingHostsLast()
+                    .closedRangeOnlyHostsLast()
             audioCdnCandidates =
                 if (Prefs.autoSelectCdn && audioCandidates.isNotEmpty()) {
                     cdnSelector.rank(audioCandidates)
                 } else {
                     audioCandidates
-                }.openRangeRejectingHostsLast()
+                }.closedRangeOnlyHostsLast()
             cdnFallbackIndex = 0
 
             val videoUrl = videoCdnCandidates.firstOrNull() ?: return null
