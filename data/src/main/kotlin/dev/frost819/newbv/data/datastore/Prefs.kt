@@ -280,6 +280,14 @@ object Prefs {
         restore = { VideoCodec.fromCode(it) },
     )
 
+    /**
+     * 有可播放的智能修复流时优先播放它（智能修复需要大会员）。
+     *
+     * 智能修复流在清晰度列表里始终可选；这里只决定是否自动选用。自动选用还要求
+     * 修复流不超过「默认分辨率」——用户限画质多半是在限码率，不能替他越过。
+     */
+    var preferRemaster by pref(PrefKeys.preferRemaster, false)
+
     /** 启用视频软解。 */
     var enableSoftwareVideoDecoder by pref(PrefKeys.enableSoftwareVideoDecoder, false)
 

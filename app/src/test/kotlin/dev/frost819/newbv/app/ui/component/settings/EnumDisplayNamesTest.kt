@@ -1,6 +1,7 @@
 package dev.frost819.newbv.app.ui.component.settings
 
 import com.google.common.truth.Truth.assertThat
+import dev.frost819.newbv.biliapi.entity.PlayUrlFlags
 import dev.frost819.newbv.data.datastore.ActionAfterPlay
 import dev.frost819.newbv.data.datastore.ApiType
 import dev.frost819.newbv.data.datastore.Audio
@@ -29,6 +30,14 @@ class EnumDisplayNamesTest {
         assertThat(Resolution.R4K.displayName).isEqualTo("4K")
         assertThat(Resolution.R8K.displayName).isEqualTo("8K")
         assertThat(Resolution.RHdr.displayName).isEqualTo("HDR")
+    }
+
+    @Test
+    fun qualityDisplayName_knownValues() {
+        // 普通档位沿用分辨率名称；智能修复的 qn（100）不是分辨率，不能落到 fromCode 的默认值上
+        assertThat(qualityDisplayName(Resolution.R1080P.code)).isEqualTo("1080P")
+        assertThat(qualityDisplayName(Resolution.R1080PPlus.code)).isEqualTo("1080P+")
+        assertThat(qualityDisplayName(PlayUrlFlags.REMASTER_QUALITY)).isEqualTo("智能修复")
     }
 
     @Test
