@@ -24,7 +24,10 @@ object AppConfiguration {
                 ?.takeIf { it.isNotBlank() }
                 ?.let { return it.removePrefix("v") }
 
-            return "git describe --tags --abbrev=0".exec()
+            // 只认版本号形式的 tag（v1.2.3 / v1.2.3.4）。测试包、临时分支等
+            // 非版本 tag 不参与版本推导，否则 git describe 会选中最近的临时 tag，
+            // 导致版本号回退成 0.0.0。
+            return "git describe --tags --abbrev=0 --match=v[0-9]*".exec()
                 .removePrefix("v")
                 .takeIf { it.matches(Regex("""\d+\.\d+\.\d+(\.\d+)?""")) }
                 ?: "0.0.0"
